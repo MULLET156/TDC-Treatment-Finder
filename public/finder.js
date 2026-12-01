@@ -56,7 +56,10 @@
   document.addEventListener('submit', function (e) {
     var form = e.target;
     if (form.classList.contains('fi-delete')) {
-      if (!window.confirm('Delete this list? The call statuses on it are lost. Open Dental is not changed.')) e.preventDefault();
+      var msg = form.classList.contains('fi-delete-search')
+        ? 'Delete this saved search? Open Dental is not changed.'
+        : 'Delete this call list? The call statuses on it are lost. Open Dental is not changed.';
+      if (!window.confirm(msg)) e.preventDefault();
       return;
     }
     if (!form.classList.contains('fi-status')) return;

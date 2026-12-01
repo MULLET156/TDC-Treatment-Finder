@@ -134,3 +134,35 @@ test('TDC_DEMO_ONLY: a real Open Dental pauses patient pages and the phone looku
 test('in the office (TDC_DEMO_ONLY unset) a real Open Dental works', () => withModule(async ({ port }) => {
   assert.equal((await call(port, 'GET', '/?planned=1')).status, 200);
 }, { gateway: { opendental: 'real' }, module: { demoOnly: false } }));
+
+test('saved searches: save, run again any day (fresh results), shown by name, delete', () => withModule(async ({ port, listsDir }) => {
+  const save = await call(port, 'POST', '/searches', { form: { q: 'planned=1&nofuture=1&sort=name', name: 'Big plans, nothing booked' } });
+  assert.equal(save.status, 303);
+  assert.match(save.headers.location, /^\/\?planned=1&nofuture=1&sort=name&search_saved=1$/);
+
+  const onDisk = fs.readFileSync(path.join(listsDir, 'searches.json'), 'utf8');
+  assert.match(onDisk, /Big plans, nothing booked/);
+  assert.doesNotMatch(onDisk, /Testerson|Sampleton|9001|9002/, 'filters only: no patients');
+
+  // Opening the same filters shows its name, and the Saved buttons list it.
+  const page = await call(port, 'GET', '/?nofuture=1&planned=1');
+  assert.match(page.text, /<h2>[^<]*<\/span>Big plans, nothing booked<\/h2>|Big plans, nothing booked<\/h2>/);
+  assert.match(page.text, /class="fi-saved"/);
+  assert.match(page.text, /Rename search/);
+  assert.match(page.text, /Sampleton, Bea/);
+
+  // Saving the same filters again renames it instead of making a second one.
+  await call(port, 'POST', '/searches', { form: { q: 'planned=1&nofuture=1', name: 'Renamed' } });
+  const list = await call(port, 'GET', '/searches');
+  assert.equal(list.status, 200);
+  assert.equal((list.text.match(/fi-delete-search/g) || []).length, 1);
+  assert.match(list.text, /Renamed/);
+  assert.match(list.text, /Planned treatment/);
+  assert.match(list.text, />1<\/span><span class="tdc-muted" style="font-size:13px">patient now/);
+
+  const id = list.text.match(/\/searches\/([0-9a-f]{12})\/delete/)[1];
+  assert.equal((await call(port, 'POST', `/searches/${id}/delete`, { user: 'other' })).status, 403);
+  assert.equal((await call(port, 'POST', `/searches/${id}/delete`, { user: 'boss', roles: 'owner' })).headers.location, '/searches?search_deleted=1');
+  assert.match((await call(port, 'GET', '/searches')).text, /No saved searches yet/);
+  assert.equal((await call(port, 'POST', '/searches', { form: { q: '' } })).headers.location, '/?error=empty');
+}));
