@@ -93,7 +93,3 @@ Everything is set in the Dashboard. On a test PC, `.env` holds (see `.env.exampl
 ## License
 
 Copyright © 2026 Ryan A. Millet. **All rights reserved.** The code is public so it can be read, but it may not be copied, changed, sold or used without written permission. See [LICENSE](LICENSE).
-
-## License
-
-Copyright © 2026 Ryan A. Millet. **All rights reserved.** The code is public so it can be read, but it may not be copied, changed, sold or used without written permission. See [LICENSE](LICENSE).
