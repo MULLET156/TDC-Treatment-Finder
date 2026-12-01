@@ -1,0 +1,15 @@
+{
+  "name": "tdc-treatment-finder",
+  "version": "0.1.0",
+  "description": "TDC Office module: find patients with work to schedule (planned treatment, no future appointment, benefits left, x-rays due, recall), saved call lists and CSV export. Read only.",
+  "private": true,
+  "main": "server.js",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test",
+    "sync-core": "node scripts/sync-core.js",
+    "build": "node scripts/build.js"
+  },
+  "license": "UNLICENSED"
+}

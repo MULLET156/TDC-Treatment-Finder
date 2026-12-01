@@ -1,0 +1,125 @@
+'use strict';
+// The filters on their own: reading them, combining them, x-rays due, sorting. Invented data.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const F = require('../lib/finder');
+const { createData, settingsFrom } = require('../lib/data');
+const { startFakeGateway, close, KEY, TODAY } = require('./helpers');
+
+const settings = settingsFrom({});
+const q = (s) => F.parseFilters(new URLSearchParams(s));
+
+test('filters: bad values are dropped, codes cleaned, related filters switched on', () => {
+  const f = q('codes=d2740, x;y DROP TABLE,D2950&min=$1,000&age_min=200&prov=abc&seen_before=2026-13-01&xray=nope&never=1');
+  assert.deepEqual(f.codes, ['D2740', 'X', 'Y', 'DROP', 'TABLE', 'D2950']);
+  assert.equal(f.minPlanned, 1000);
+  assert.equal(f.planned, true, 'codes imply planned treatment');
+  assert.equal(f.noFuture, true, 'never seen implies no future appointment');
+  assert.equal(f.ageMin, null);
+  assert.equal(f.prov, null);
+  assert.equal(f.seenBefore, null);
+  assert.equal(f.xray, '');
+  assert.equal(q('age_min=60&age_max=20').ageMin, 20, 'swapped');
+  assert.equal(F.anyFilter(q('')), false);
+});
+
+test('filters survive a round trip through the query string', () => {
+  const s = 'planned=1&codes=D2740&cat=restorative&min=500&nofuture=1&seen_after=2025-01-01&carrier=7&benefits_min=100&xray=bwx&recall=1&prov=2&age_min=18&age_max=65&sort=name&dir=asc';
+  assert.equal(F.toQuery(q(s)), s);
+  assert.equal(F.presetOf(q('planned=1&sort=name')), 'planned');
+  assert.equal(F.presetOf(q('benefits=1')), 'benefits');
+  assert.equal(F.presetOf(q('planned=1&recall=1')), '');
+});
+
+test('planned treatment per patient: codes, category and minimum', () => {
+  const rows = [
+    { PatNum: 1, ProcCode: 'D2740', Fee: 1000, DateTP: '2026-01-02' },
+    { PatNum: 1, ProcCode: 'D7210', Fee: 300, DateTP: '2025-01-02' },
+    { PatNum: 2, ProcCode: 'D2392', Fee: 200, DateTP: '2026-05-01' },
+  ];
+  const all = F.plannedByPatient(rows);
+  assert.equal(all.get(1).total, 1300);
+  assert.equal(all.get(1).oldest, '2025-01-02');
+  const resto = F.plannedByPatient(rows, { cat: 'restorative', codes: [], minPlanned: 500 });
+  assert.deepEqual([...resto.keys()], [1]);
+  assert.equal(resto.get(1).total, 1000);
+});
+
+test('x-rays due: interval, FMX counts for bitewings, plan not covering yet', () => {
+  const s = { bwxMonths: 12, fmxMonths: 60, panoMonths: 60 };
+  const t = '2026-11-16';
+  assert.deepEqual(F.xrayDue([{ Category: 'BWX', LastDate: '2025-10-01' }], ['BWX'], t, s), ['BWX']);
+  assert.deepEqual(F.xrayDue([{ Category: 'BWX', LastDate: '2026-03-01' }], ['BWX'], t, s), []);
+  assert.deepEqual(F.xrayDue([{ Category: 'BWX', LastDate: null }, { Category: 'FMX', LastDate: '2026-06-01' }], ['BWX'], t, s), [], 'recent FMX covers bitewings');
+  assert.deepEqual(F.xrayDue([{ Category: 'BWX', LastDate: null, CoveredNow: false }], ['BWX'], t, s), [], 'not covered yet');
+  assert.deepEqual(F.xrayDue([], ['FMX'], t, s), ['FMX'], 'never taken');
+});
+
+test('search combines filters (AND) and fills in the columns', async () => {
+  const gw = await startFakeGateway();
+  try {
+    const data = createData({ gatewayUrl: `http://127.0.0.1:${gw.address().port}`, gatewayKey: KEY, demoOnly: true });
+    const run = (s) => F.find(data, q(s), { today: TODAY, settings });
+
+    const planned = await run('planned=1');
+    assert.deepEqual(planned.rows.map((r) => r.patNum), [9001, 9002], 'biggest first');
+    assert.equal(planned.plannedTotal, 2140);
+    assert.equal(planned.rows[0].benefits, 1200);
+    assert.equal(planned.rows[0].nextVisit, 'booked');
+    assert.equal(planned.rows[1].nextVisit, 'none');
+    assert.equal(planned.rows[1].lastVisit, '2025-06-01');
+
+    assert.deepEqual((await run('planned=1&nofuture=1')).rows.map((r) => r.patNum), [9002]);
+    assert.deepEqual((await run('planned=1&benefits=1')).rows.map((r) => r.patNum), [9001]);
+    assert.deepEqual((await run('cat=surgery')).rows.map((r) => r.patNum), [9002]);
+    assert.equal((await run('cat=surgery')).rows[0].planned, 400, 'only the matching treatment');
+
+    const recall = await run('recall=1');
+    assert.deepEqual(recall.rows.map((r) => r.patNum), [9003]);
+    assert.equal(recall.rows[0].recallType, 'Prophy');
+    assert.ok(!JSON.stringify(recall).includes('555-01'), 'recall_overdue phone columns are dropped');
+
+    const xr = await run('planned=1&xray=bwx');
+    assert.deepEqual(xr.rows.map((r) => r.patNum), [9002], '9001 had bitewings this year');
+    assert.deepEqual(xr.rows[0].xrayDue, ['BWX']);
+
+    const alone = await run('xray=fmx');
+    assert.ok(alone.notes.some((n) => /insurance on file/.test(n)));
+
+    const age = await run('age_min=18');
+    assert.equal(age.needFilter, true);
+    assert.equal(age.finderPatients, false);
+    assert.ok(age.notes.some((n) => /finder_patients/.test(n)));
+
+    const byName = await run('planned=1&sort=name&dir=desc');
+    assert.deepEqual(byName.rows.map((r) => r.patNum), [9001, 9002]);
+  } finally { await close(gw); }
+});
+
+test('with finder_patients: age, provider and next appointment come from it', async () => {
+  const fp = (p) => [
+    { PatNum: 9001, LName: 'Testerson', FName: 'Alex', Age: 45, PriProv: 1, Provider: 'DOC1', LastVisit: '2026-10-01', NextVisit: '2026-12-10' },
+    { PatNum: 9002, LName: 'Sampleton', FName: 'Bea', Age: 12, PriProv: 1, Provider: 'DOC1', LastVisit: '2025-06-01', NextVisit: null },
+  ].filter((r) => (!p.patients || p.patients.includes(r.PatNum)) && (p.min_age === undefined || r.Age >= p.min_age));
+  const gw = await startFakeGateway({ finderPatients: fp });
+  try {
+    const data = createData({ gatewayUrl: `http://127.0.0.1:${gw.address().port}`, gatewayKey: KEY, demoOnly: true });
+    const r = await F.find(data, q('planned=1&age_min=18'), { today: TODAY, settings });
+    assert.deepEqual(r.rows.map((x) => x.patNum), [9001]);
+    assert.equal(r.rows[0].nextVisit, '2026-12-10');
+    assert.equal(r.rows[0].age, 45);
+    assert.equal(r.finderPatients, true);
+    assert.deepEqual(r.notes, []);
+  } finally { await close(gw); }
+});
+
+test('tile summary: total and patients', async () => {
+  const gw = await startFakeGateway();
+  try {
+    const data = createData({ gatewayUrl: `http://127.0.0.1:${gw.address().port}`, gatewayKey: KEY, demoOnly: true });
+    const s = await F.unscheduledSummary(data);
+    assert.equal(s.total, 2140);
+    assert.equal(s.patients, 2);
+    assert.equal(s.top[0].patNum, 9001);
+  } finally { await close(gw); }
+});

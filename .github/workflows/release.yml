@@ -1,0 +1,63 @@
+name: Release
+# Every merge to main (after the tests): pushes the image ghcr.io/mullet156/tdc-treatment-finder
+# as :main and :sha-<commit>.
+# When the version in package.json isn't released yet (on main, or a pushed tag v<version>):
+# also publishes release v<version> with tdc-treatment-finder-<version>.tar.gz and SHA256SUMS,
+# and the image as :<version> and :latest. The office copy on TrueNAS installs new releases by
+# itself at night (scripts/runner.js). Run by hand from the Actions tab too.
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+permissions:
+  contents: write
+  packages: write
+concurrency:
+  group: release
+  cancel-in-progress: false
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Is this version released yet?
+        id: tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="v$(node -p "require('./package.json').version")"
+          if [ "${GITHUB_REF_TYPE}" = "tag" ] && [ "${GITHUB_REF_NAME}" != "$TAG" ]; then
+            echo "Tag ${GITHUB_REF_NAME} does not match package.json version ($TAG)"; exit 1
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "new=false" >> "$GITHUB_OUTPUT"; echo "$TAG is already released; nothing to do."
+          else
+            echo "new=true" >> "$GITHUB_OUTPUT"
+          fi
+      - run: npm test
+      - run: node scripts/build.js
+      - name: Publish the release
+        if: steps.tag.outputs.new == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          gh release create "$TAG" dist/*.tar.gz dist/SHA256SUMS --target "$GITHUB_SHA" --title "$TAG" --generate-notes
+      - name: Publish the image
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.tag.outputs.tag }}
+          NEW: ${{ steps.tag.outputs.new }}
+        run: |
+          IMAGE=ghcr.io/mullet156/tdc-treatment-finder
+          echo "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          TAGS="sha-${GITHUB_SHA:0:7}"
+          if [ "${GITHUB_REF_NAME}" = "main" ]; then TAGS="$TAGS main"; fi
+          if [ "$NEW" = "true" ]; then TAGS="$TAGS ${TAG#v} latest"; fi
+          docker build $(for t in $TAGS; do printf -- '-t %s:%s ' "$IMAGE" "$t"; done) .
+          for t in $TAGS; do docker push "$IMAGE:$t"; done

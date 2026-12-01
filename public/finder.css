@@ -1,0 +1,48 @@
+/* Treatment Finder: layout only. Colours, fonts and components come from /shared/tdc.css
+   (DESIGN.md §8); only --tdc-* tokens are used here. */
+.fi-filters { margin: 0 0 16px; }
+.fi-filters > summary { list-style: none; cursor: pointer; display: none; margin: 0 0 10px; }
+.fi-filters > summary::-webkit-details-marker { display: none; }
+.fi-form { padding: 16px; }
+.fi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 14px 18px; }
+.fi-grid fieldset { border: 0; margin: 0; padding: 0; display: grid; gap: 10px; align-content: start; min-width: 0; }
+.fi-grid legend { font-family: var(--tdc-font-head, inherit); font-stretch: 80%; font-weight: 800; font-size: 13px; letter-spacing: .06em; text-transform: uppercase; color: var(--tdc-muted); padding: 0; margin: 0 0 6px; }
+.fi-form label.fi-check { display: flex; align-items: center; gap: 8px; font-weight: 600; min-height: 32px; }
+.fi-check input { width: 20px; height: 20px; accent-color: var(--tdc-accent); flex: none; }
+.fi-pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
+.fi-pair label, .fi-pair input { min-width: 0; width: 100%; box-sizing: border-box; }
+.fi-form input[disabled] { opacity: .6; }
+.fi-save { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 0 12px; }
+.fi-save input[type="text"] { flex: 1 1 220px; min-height: 44px; padding: 0 12px; font: inherit; color: var(--tdc-ink); background: var(--tdc-sunk); border: 1px solid var(--tdc-line); border-radius: 10px; }
+.fi-save input[type="text"]:focus-visible { outline: 2px solid var(--tdc-accent); outline-offset: 1px; }
+.fi-table td { vertical-align: top; }
+.fi-table tbody tr { cursor: pointer; }
+.fi-table tbody tr:hover { background: var(--tdc-sunk); }
+.fi-phone-cell { text-align: right; white-space: nowrap; }
+.fi-phones { display: inline-flex; flex-direction: column; gap: 2px; text-align: right; font-size: 14px; }
+.fi-phones a { font-family: var(--tdc-font-mono, monospace); color: var(--tdc-ink); font-weight: 700; }
+.fi-phones span { color: var(--tdc-muted); font-size: 12px; margin-right: 6px; font-family: inherit; font-weight: 400; }
+.fi-row-side { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; align-items: center; }
+.fi-status { margin: 0; }
+.fi-status .tdc-seg button { min-height: 40px; }
+@media (pointer: coarse) {
+  .fi-status .tdc-seg button, .fi-phone { min-height: 44px; }
+  .fi-check input { width: 24px; height: 24px; }
+}
+@media (max-width: 640px) {
+  .fi-filters > summary { display: inline-flex; align-items: center; gap: 6px; }
+  .fi-table thead { display: none; }
+  .fi-table, .fi-table tbody, .fi-table tr, .fi-table td { display: block; width: 100%; }
+  .fi-table tr { border-bottom: 1px solid var(--tdc-line); padding: 8px 0; }
+  .fi-table td { border: 0; padding: 2px 12px; text-align: left !important; }
+  .fi-table td:nth-child(2)::before { content: "Planned "; color: var(--tdc-muted); font-family: var(--tdc-font); font-weight: 400; }
+  .fi-table td:nth-child(3)::before { content: "Benefits left "; color: var(--tdc-muted); font-family: var(--tdc-font); }
+  .fi-table td:nth-child(4)::before { content: "Last visit "; color: var(--tdc-muted); font-family: var(--tdc-font); }
+  .fi-table td:nth-child(5)::before { content: "Next appt "; color: var(--tdc-muted); font-family: var(--tdc-font); }
+  .fi-phone-cell { text-align: left; padding-top: 6px !important; }
+  .fi-row-side { justify-content: flex-start; }
+  .fi-status .tdc-seg { flex-wrap: wrap; }
+}
+@media print {
+  .fi-filters, .fi-save, .fi-phone, .fi-status, .fi-delete { display: none !important; }
+}

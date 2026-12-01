@@ -1,0 +1,21 @@
+# Running the Treatment Finder on its own while testing. The real install is tdc-office.yaml (TDC-Office-Installer INSTALL.md).
+# TrueNAS: Apps -> Discover Apps -> ⋮ -> Install via YAML. Name it tdc-treatment-finder.
+# Fill in <pool> (twice). Folders and steps: docs/truenas.md.
+# These are the one-file install's folders (PLAN.md "The data folder"), so tdc-office.yaml
+# (MULLET156/TDC-Office-Installer) takes over later without moving anything.
+# Keys come from the Dashboard (Settings -> Modules) through /config/shared/module.env.
+services:
+  tdc-treatment-finder:
+    image: ghcr.io/mullet156/tdc-treatment-finder:latest
+    restart: unless-stopped
+    network_mode: host
+    user: "568:568"
+    environment:
+      TZ: America/Los_Angeles
+      PORT: "3102"
+      GATEWAY_URL: http://127.0.0.1:8787
+      # AUTO_UPDATE: "off"     # never download (wins over Dashboard -> Settings -> Updates)
+      # UPDATE_PIN: "0.4.1"    # stay on one version
+    volumes:
+      - /mnt/<pool>/dental-office-suite/finder:/config        # saved lists (PatNums and call statuses only)
+      - /mnt/<pool>/dental-office-suite/module-settings/finder:/config/shared
