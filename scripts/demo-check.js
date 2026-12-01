@@ -49,5 +49,11 @@ function call(method, p, { roles = 'front', body = null, accept = '' } = {}) {
     check('list CSV', csv.status === 200 && /Last name,First name/.test(csv.b));
     check('list deleted', (await call('POST', `/lists/${id}/delete`, { roles: 'owner' })).status === 303);
   }
+  const ss = await call('POST', '/searches', { body: 'q=planned%3D1%26nofuture%3D1&name=CI+search' });
+  check('search saved', ss.status === 303 && /search_saved=1/.test(ss.headers.location || ''));
+  const sp = await call('GET', '/searches');
+  const sid = (sp.b.match(/\/searches\/([0-9a-f]{12})\/delete/) || [])[1];
+  check('saved searches page with a count', sp.status === 200 && /patients? now/.test(sp.b) && Boolean(sid));
+  if (sid) check('search deleted', (await call('POST', `/searches/${sid}/delete`, { roles: 'owner' })).status === 303);
   process.exit(bad ? 1 : 0);
 })().catch((e) => { console.error(e.message); process.exit(1); });

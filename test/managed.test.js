@@ -10,6 +10,7 @@ const { createModuleSettings } = require('../lib/settings');
 const { createData } = require('../lib/data');
 const { createApp } = require('../lib/app');
 const { createLists } = require('../lib/lists');
+const { createSearches } = require('../lib/searches');
 const { SECRET, KEY, TODAY, startFakeGateway, call, close, tmpDir: tmpLists } = require('./helpers');
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'finder-managed-'));
@@ -42,7 +43,7 @@ test('module.env wins over .env, and changes are picked up', () => {
 test('switched off: friendly page and tile, no Open Dental calls; switching on works without a restart', async () => {
   const gateway = await startFakeGateway();
   const data = createData({ gatewayUrl: `http://127.0.0.1:${gateway.address().port}`, gatewayKey: '', demoOnly: true });
-  const app = createApp({ secret: () => SECRET, data, lists: createLists(tmpLists()), log: () => {}, today: () => TODAY });
+  const app = createApp({ secret: () => SECRET, data, lists: createLists(tmpLists()), searches: createSearches(tmpLists()), log: () => {}, today: () => TODAY });
   await new Promise((r) => app.listen(0, '127.0.0.1', r));
   const port = app.address().port;
   try {
@@ -69,7 +70,7 @@ test('switched off: friendly page and tile, no Open Dental calls; switching on w
 test('no secret from the Dashboard yet: signed pages wait, /health answers', async () => {
   let secret = '';
   const data = createData({ gatewayUrl: 'http://127.0.0.1:9', gatewayKey: '', demoOnly: true });
-  const app = createApp({ secret: () => secret, data, lists: createLists(tmpLists()), log: () => {} });
+  const app = createApp({ secret: () => secret, data, lists: createLists(tmpLists()), searches: createSearches(tmpLists()), log: () => {} });
   await new Promise((r) => app.listen(0, '127.0.0.1', r));
   const port = app.address().port;
   try {

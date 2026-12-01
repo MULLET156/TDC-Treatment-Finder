@@ -22,7 +22,7 @@
 .fi-phones { display: inline-flex; flex-direction: column; gap: 2px; text-align: right; font-size: 14px; }
 .fi-phones a { font-family: var(--tdc-font-mono, monospace); color: var(--tdc-ink); font-weight: 700; }
 .fi-phones span { color: var(--tdc-muted); font-size: 12px; margin-right: 6px; font-family: inherit; font-weight: 400; }
-.fi-row-side { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; align-items: center; }
+.fi-row-side { font-family: var(--tdc-font); display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; align-items: center; }
 .fi-status { margin: 0; }
 .fi-status .tdc-seg button { min-height: 40px; }
 @media (pointer: coarse) {
@@ -46,3 +46,7 @@
 @media print {
   .fi-filters, .fi-save, .fi-phone, .fi-status, .fi-delete { display: none !important; }
 }
+.fi-saved { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 0 12px; }
+.fi-saved .tdc-btn { min-height: 36px; }
+.fi-saved .tdc-btn[aria-current="page"] { border-color: var(--tdc-accent); color: var(--tdc-accent); font-weight: 700; }
+@media (pointer: coarse) { .fi-saved .tdc-btn { min-height: 44px; } }

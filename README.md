@@ -12,8 +12,9 @@ Part of the TDC Office suite (Dental Office Suite). The Treatment Finder helps t
   - recall overdue
   - provider, age range
 - **Results table** you can sort: patient, planned $, benefits left, last visit, next appointment. Tap a row (or its **Phone** button) to see that patient's phone number. Numbers are never shown in the list itself.
-- **Save as list**, then mark each patient **Called**, **Scheduled** or **Declined**. Everyone sees the same lists.
-- **Export CSV** of a search or a list (owner, admin and front desk only). The CSV has no phone numbers.
+- **Saved searches**: keep a set of filters under a name (for example "Crowns $500+, not booked") and open it again any day. It always finds who matches **today**, so the list stays up to date by itself. They show as buttons above the filters and on the Saved searches page, with how many patients match now.
+- **Call lists**: keep today's patients from a search, then mark each one **Called**, **Scheduled** or **Declined**. Everyone sees the same lists.
+- **Export CSV** of a search or a call list (owner, admin and front desk only). The CSV has no phone numbers.
 - Dashboard tile **Unscheduled treatment**: the $ total and how many patients.
 
 It only **reads** Open Dental, through the office's Open Dental gateway. It never changes a chart.
@@ -61,11 +62,12 @@ With the demo running (steps above), logged in to the Dashboard as an owner:
 5. In **Filters**, tick **No future appointment** too and tap **Find patients**. The list gets shorter: only people with planned treatment **and** nothing booked.
 6. Pick **X-rays due → Bitewings or full mouth** and Find. Each patient left has a "BWX due" or "FMX due" chip.
 7. Clear the filters, type **Age from** 18 **to** 40 and tick **No future appointment**, then Find. Each patient shows an "age" chip in that range, and **Next appt** shows "None". Tick off No future appointment and Find again: patients with a booking show its date.
-8. Tap **Save as list**. You land on the list. Mark one patient **Called** and another **Scheduled**: the stripe on the left changes colour and a message says "saved". Tap the **Called** tile at the top to see just those.
-9. Tap **Export CSV**. A spreadsheet downloads with names, amounts and statuses, and no phone numbers.
-10. Go to **Saved lists**: your list shows "2/… done". Open it and tap **Delete list**.
-11. Log in as a staff member with only the **assistant** role: the Treatment Finder says "Not allowed". As **doctor**, there's no Export CSV button.
-12. Open the Dashboard home: the **Unscheduled treatment** tile shows the $ total and patient count.
+8. Type a name like "Crowns, not booked" in the box under the filters and tap **Save search**. The banner now shows that name and a **Saved:** button for it appears above the filters. Open **Saved searches**: it's there with its filters in words and how many patients match now. Tap **Open** and you get the same search with today's patients.
+9. Back on a search, tap **Save as call list**. You land on the list. Mark one patient **Called** and another **Scheduled**: the stripe on the left changes colour and a message says "saved". Tap the **Called** tile at the top to see just those.
+10. Tap **Export CSV**. A spreadsheet downloads with names, amounts and statuses, and no phone numbers.
+11. Go to **Call lists**: your list shows "2/… done". Open it and tap **Delete list**.
+12. Log in as a staff member with only the **assistant** role: the Treatment Finder says "Not allowed". As **doctor**, there's no Export CSV button.
+13. Open the Dashboard home: the **Unscheduled treatment** tile shows the $ total and patient count.
 
 On real data in the office, check only totals (for example, that the Unscheduled treatment total looks like Open Dental's own report), or look up the test patient **Ryan A. Millet (PatNum 8133)**.
 
@@ -80,14 +82,15 @@ Everything is set in the Dashboard. On a test PC, `.env` holds (see `.env.exampl
 ## What it keeps
 
 - Open Dental answers stay in memory for up to a minute, never on disk. Phone numbers aren't kept at all.
-- `data/lists.json` (on the server: `/config/data`): each saved list's name, who made it and when, the filters, and per patient only the patient number and call status. No names, phones or treatment.
+- `data/searches.json` (on the server: `/config/data`): each saved search's name, who saved it and when, and its filters. No patients at all.
+- `data/lists.json`: each call list's name, who made it and when, the filters, and per patient only the patient number and call status. No names, phones or treatment.
 - Logs: one line per request (time, user, page, result). No patient names, numbers or phone numbers.
 
 ## For developers
 
 - `npm test` runs the tests (invented data, no network). CI also runs the module against the shared demo Open Dental and the Dashboard's contract checker (`.github/workflows/test.yml`).
 - Before a pull request, with the demo running: `node <Dashboard repo>\scripts\check-module.js http://127.0.0.1:3102 --env .env`.
-- Layout: `server.js` starts it; `lib/app.js` pages and routes; `lib/finder.js` filters; `lib/data.js` gateway reads; `lib/lists.js` saved lists; `lib/render.js` HTML and CSV; `public/` page script and layout CSS; `scripts/runner.js` the self-updater in the Docker image.
+- Layout: `server.js` starts it; `lib/app.js` pages and routes; `lib/finder.js` filters; `lib/data.js` gateway reads; `lib/searches.js` saved searches; `lib/lists.js` call lists; `lib/render.js` HTML and CSV; `public/` page script and layout CSS; `scripts/runner.js` the self-updater in the Docker image.
 - Agents: read [CLAUDE.md](CLAUDE.md).
 
 ## License

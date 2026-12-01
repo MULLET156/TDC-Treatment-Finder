@@ -15,6 +15,7 @@ const { createApp, VERSION } = require('./lib/app');
 const { createData } = require('./lib/data');
 const { createModuleSettings } = require('./lib/settings');
 const { createLists } = require('./lib/lists');
+const { createSearches } = require('./lib/searches');
 const { demoOnlyFrom } = require('./lib/demo');
 
 loadEnv(process.env.TDC_CONFIG ? path.join(process.env.TDC_CONFIG, '.env') : path.join(__dirname, '.env'));
@@ -52,9 +53,9 @@ const settings = createModuleSettings({
 try {
   data = createData({ gatewayUrl: env.GATEWAY_URL || 'http://127.0.0.1:8787', gatewayKey: settings.gatewayKey(), demoOnly, log });
   // Managed by the Dashboard: the secret may arrive (or change) later, so don't refuse to start.
-  // Saved lists (PatNums and call statuses only): /config/data on the office server, ./data on a laptop.
+  // Saved searches (filters only) and call lists (PatNums and call statuses only): /config/data on the office server, ./data on a laptop.
   const dataDir = env.TDC_DATA_DIR || (env.TDC_CONFIG ? path.join(env.TDC_CONFIG, 'data') : path.join(__dirname, 'data'));
-  app = createApp({ secret: managed ? settings.secret : settings.secret(), data, lists: createLists(dataDir), log });
+  app = createApp({ secret: managed ? settings.secret : settings.secret(), data, lists: createLists(dataDir), searches: createSearches(dataDir), log });
 } catch (err) {
   console.error(`Cannot start: ${err.message}\nCheck .env: MODULE_SECRET comes from Dashboard → Settings → Modules; GATEWAY_URL and GATEWAY_KEY from the gateway.`);
   process.exit(1);

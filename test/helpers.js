@@ -11,6 +11,7 @@ const { tdcSignature } = require('../lib/tdc-verify');
 const { createApp } = require('../lib/app');
 const { createData } = require('../lib/data');
 const { createLists } = require('../lib/lists');
+const { createSearches } = require('../lib/searches');
 
 const SECRET = crypto.randomBytes(32).toString('hex');
 const TODAY = '2026-11-16';
@@ -98,7 +99,7 @@ const tmpDir = (p = 'finder-test-') => fs.mkdtempSync(path.join(os.tmpdir(), p))
 async function startModule({ gateway, demoOnly = true, today = TODAY, listsDir = tmpDir() } = {}) {
   const logs = [];
   const data = createData({ gatewayUrl: `http://127.0.0.1:${gateway.address().port}`, gatewayKey: KEY, demoOnly });
-  const app = createApp({ secret: SECRET, data, lists: createLists(listsDir), log: (o) => logs.push(JSON.stringify(o)), today: () => today });
+  const app = createApp({ secret: SECRET, data, lists: createLists(listsDir), searches: createSearches(listsDir), log: (o) => logs.push(JSON.stringify(o)), today: () => today });
   await new Promise((r) => app.listen(0, '127.0.0.1', r));
   return { app, data, logs, listsDir, port: app.address().port };
 }
