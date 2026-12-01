@@ -58,6 +58,16 @@ jobs:
           echo "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
           TAGS="sha-${GITHUB_SHA:0:7}"
           if [ "${GITHUB_REF_NAME}" = "main" ]; then TAGS="$TAGS main"; fi
-          if [ "$NEW" = "true" ]; then TAGS="$TAGS ${TAG#v} latest"; fi
+          # The version and :latest tags: for a new release, and also when an earlier run made
+          # the release but failed before pushing the image (so a re-run finishes the job).
+          if [ "$NEW" = "true" ] || ! docker manifest inspect "$IMAGE:${TAG#v}" >/dev/null 2>&1; then TAGS="$TAGS ${TAG#v} latest"; fi
           docker build $(for t in $TAGS; do printf -- '-t %s:%s ' "$IMAGE" "$t"; done) .
           for t in $TAGS; do docker push "$IMAGE:$t"; done
+      - name: Can anyone pull it? (packages must be public, PLAN.md)
+        run: |
+          docker logout ghcr.io
+          if docker pull -q ghcr.io/mullet156/tdc-treatment-finder:sha-${GITHUB_SHA:0:7} >/dev/null; then
+            echo "The image is public."
+          else
+            echo "::warning::ghcr.io/mullet156/tdc-treatment-finder can't be pulled without a login. Set the package to Public: github.com/MULLET156?tab=packages -> tdc-treatment-finder -> Package settings -> Change visibility."
+          fi
