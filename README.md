@@ -1,3 +1,5 @@
+<p><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/MULLET156/TDC-Office-Plan/main/brand/suite/logo-horizontal-dark.svg"><img src="https://raw.githubusercontent.com/MULLET156/TDC-Office-Plan/main/brand/suite/logo-horizontal.svg" alt="Dental Office Suite" height="56"></picture></p>
+
 # Treatment Finder
 
 Part of the TDC Office suite (Dental Office Suite). The Treatment Finder helps the front desk find patients with work to schedule, then keep track of the calls.
@@ -58,23 +60,18 @@ With the demo running (steps above), logged in to the Dashboard as an owner:
 4. Tap a patient's row. Their (invented) phone number appears in place of the **Phone** button. On a phone or tablet, tap it to call.
 5. In **Filters**, tick **No future appointment** too and tap **Find patients**. The list gets shorter: only people with planned treatment **and** nothing booked.
 6. Pick **X-rays due → Bitewings or full mouth** and Find. Each patient left has a "BWX due" or "FMX due" chip.
-7. Tap **Save as list**. You land on the list. Mark one patient **Called** and another **Scheduled**: the stripe on the left changes colour and a message says "saved". Tap the **Called** tile at the top to see just those.
-8. Tap **Export CSV**. A spreadsheet downloads with names, amounts and statuses, and no phone numbers.
-9. Go to **Saved lists**: your list shows "2/… done". Open it and tap **Delete list**.
-10. Log in as a staff member with only the **assistant** role: the Treatment Finder says "Not allowed". As **doctor**, there's no Export CSV button.
-11. Open the Dashboard home: the **Unscheduled treatment** tile shows the $ total and patient count.
+7. Clear the filters, type **Age from** 18 **to** 40 and tick **No future appointment**, then Find. Each patient shows an "age" chip in that range, and **Next appt** shows "None". Tick off No future appointment and Find again: patients with a booking show its date.
+8. Tap **Save as list**. You land on the list. Mark one patient **Called** and another **Scheduled**: the stripe on the left changes colour and a message says "saved". Tap the **Called** tile at the top to see just those.
+9. Tap **Export CSV**. A spreadsheet downloads with names, amounts and statuses, and no phone numbers.
+10. Go to **Saved lists**: your list shows "2/… done". Open it and tap **Delete list**.
+11. Log in as a staff member with only the **assistant** role: the Treatment Finder says "Not allowed". As **doctor**, there's no Export CSV button.
+12. Open the Dashboard home: the **Unscheduled treatment** tile shows the $ total and patient count.
 
 On real data in the office, check only totals (for example, that the Unscheduled treatment total looks like Open Dental's own report), or look up the test patient **Ryan A. Millet (PatNum 8133)**.
 
-## Waiting for
+## Age, provider and next appointment
 
-- **`finder_patients`** report from the Connector ([opendental-claude#51](https://github.com/MULLET156/opendental-claude/issues/51)): age, primary provider, last and next visit for any patient. Until it's released:
-  - the **age** boxes are greyed out;
-  - **provider** works together with "Has planned treatment" (who planned it) or "No future appointment" (primary provider), not on its own;
-  - **last visit** finds only patients with no future appointment;
-  - **Next appt** says "Scheduled" or "None" instead of a date.
-
-  Nothing needs changing here when it arrives: the module notices the report and uses it.
+These use the `finder_patients` report (opendental-claude 0.28.0 or newer, in the gateway's `finder` key). With an older gateway the module still works: the age boxes are greyed out, provider needs "Has planned treatment" or "No future appointment" with it, last visit finds only patients with no future appointment, and Next appt says "Scheduled" or "None".
 
 ## Settings
 
@@ -92,6 +89,10 @@ Everything is set in the Dashboard. On a test PC, `.env` holds (see `.env.exampl
 - Before a pull request, with the demo running: `node <Dashboard repo>\scripts\check-module.js http://127.0.0.1:3102 --env .env`.
 - Layout: `server.js` starts it; `lib/app.js` pages and routes; `lib/finder.js` filters; `lib/data.js` gateway reads; `lib/lists.js` saved lists; `lib/render.js` HTML and CSV; `public/` page script and layout CSS; `scripts/runner.js` the self-updater in the Docker image.
 - Agents: read [CLAUDE.md](CLAUDE.md).
+
+## License
+
+Copyright © 2026 Ryan A. Millet. **All rights reserved.** The code is public so it can be read, but it may not be copied, changed, sold or used without written permission. See [LICENSE](LICENSE).
 
 ## License
 
