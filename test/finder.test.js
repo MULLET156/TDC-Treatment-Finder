@@ -123,3 +123,8 @@ test('tile summary: total and patients', async () => {
     assert.equal(s.top[0].patNum, 9001);
   } finally { await close(gw); }
 });
+
+test('quick picks use icons the shared header draws (CONTRACT §4 / shell.js)', () => {
+  const known = ['calendar', 'search', 'chart', 'box', 'home', 'settings', 'user', 'bell', 'alert', 'clock', 'check', 'list', 'plus', 'history', 'dollar', 'pulse', 'filter', 'down', 'x'];
+  for (const p of F.PRESETS) assert.ok(known.includes(p.icon), `${p.id}: ${p.icon}`);
+});
