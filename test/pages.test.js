@@ -1,0 +1,136 @@
+'use strict';
+// The module as the Dashboard sees it: signatures, roles, pages, the phone tap, saved lists,
+// CSV and the demo/real check (CONTRACT §1, §3, §5, §8). Invented people only.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { startFakeGateway, startModule, call, close } = require('./helpers');
+
+async function withModule(fn, opts = {}) {
+  const gateway = await startFakeGateway(opts.gateway);
+  const m = await startModule({ gateway, ...(opts.module || {}) });
+  try { await fn(m, gateway); } finally { await close(m.app); await close(gateway); }
+}
+
+test('health needs no signature; everything else does', () => withModule(async ({ port }) => {
+  const h = await call(port, 'GET', '/health', { sign: false });
+  assert.equal(h.status, 200);
+  assert.equal(h.json.contract, 1);
+  assert.equal((await call(port, 'GET', '/', { sign: false })).status, 401);
+  assert.equal((await call(port, 'POST', '/lists', { sign: false })).status, 401);
+  assert.equal((await call(port, 'GET', '/', { time: Date.now() - 40000 })).status, 401);
+}));
+
+test('manifest and tile', () => withModule(async ({ port }) => {
+  const m = await call(port, 'GET', '/manifest.json', { user: 'dashboard', roles: 'system' });
+  assert.equal(m.json.id, 'finder');
+  assert.equal(m.json.opendental, 'read');
+  assert.ok(!m.json.roles.includes('assistant'));
+  const t = await call(port, 'GET', '/tiles/unscheduled', { roles: 'doctor' });
+  assert.equal(t.status, 200);
+  assert.equal(t.json.status, 'ok', 'unscheduled treatment is never red (plan item 5)');
+  assert.match(t.json.value, /\$2,140 · 2 patients/);
+  assert.ok(t.json.items.length <= 8);
+  assert.ok(t.json.items.every((i) => i.href.startsWith('/')));
+  assert.doesNotMatch(JSON.stringify(t.json), /555-|<[a-z]/);
+}));
+
+test('roles: assistants are turned away; only owner, admin and front export', () => withModule(async ({ port }) => {
+  assert.equal((await call(port, 'GET', '/', { roles: 'assistant' })).status, 403);
+  assert.equal((await call(port, 'GET', '/phone?patient=9001', { roles: 'assistant' })).status, 403);
+  assert.equal((await call(port, 'GET', '/', { roles: 'hygienist' })).status, 200);
+  assert.equal((await call(port, 'GET', '/export.csv?planned=1', { roles: 'doctor' })).status, 403);
+  const page = await call(port, 'GET', '/?planned=1', { roles: 'doctor' });
+  assert.doesNotMatch(page.text, /export\.csv/, 'no export button for doctors');
+  const csv = await call(port, 'GET', '/export.csv?planned=1', { roles: 'admin,doctor' });
+  assert.equal(csv.status, 200);
+  assert.match(csv.headers['content-type'], /text\/csv/);
+}));
+
+test('find page: shared look, results, and no phone numbers in the page', () => withModule(async ({ port }) => {
+  const r = await call(port, 'GET', '/?planned=1');
+  assert.equal(r.status, 200);
+  assert.match(r.text, /\/shared\/tdc\.css/);
+  assert.match(r.text, /data-module="finder"/);
+  assert.match(r.text, /Testerson, Alex/);
+  assert.match(r.text, /2 patients · \$2,140/);
+  assert.doesNotMatch(r.text, /555-01/);
+  assert.doesNotMatch(r.text, /<script>|\son[a-z]+="/i, 'no inline scripts (CONTRACT §6)');
+  const empty = await call(port, 'GET', '/');
+  assert.match(empty.text, /Pick a filter to start/);
+}));
+
+test('phone on tap: only the phone fields, nothing logged but the user', () => withModule(async ({ port, logs }) => {
+  const r = await call(port, 'GET', '/phone?patient=9001', { headers: { accept: 'application/json' } });
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.json, { patNum: 9001, phones: [{ label: 'Mobile', number: '(000) 555-0199' }] });
+  assert.equal((await call(port, 'GET', '/phone?patient=abc')).status, 400);
+  const all = logs.join('\n');
+  assert.doesNotMatch(all, /555-0199|9001|Testerson/, 'no number, PatNum or name in the logs');
+}));
+
+test('saved lists: save, mark, export, delete; only PatNums and statuses on disk', () => withModule(async ({ port, listsDir }) => {
+  const save = await call(port, 'POST', '/lists', { form: { q: 'planned=1', name: 'Crowns to call' } });
+  assert.equal(save.status, 303);
+  const m = save.headers.location.match(/^\/lists\/([0-9a-f]{12})\?saved=1$/);
+  assert.ok(m, save.headers.location);
+  const id = m[1];
+
+  const onDisk = fs.readFileSync(path.join(listsDir, 'lists.json'), 'utf8');
+  assert.match(onDisk, /Crowns to call/);
+  assert.doesNotMatch(onDisk, /Testerson|Sampleton|555-|D2740/, 'no names, phones or treatment saved');
+
+  const page = await call(port, 'GET', `/lists/${id}`);
+  assert.equal(page.status, 200);
+  assert.match(page.text, /Testerson, Alex/);
+
+  const mark = await call(port, 'POST', `/lists/${id}/status`, { form: { patient: '9001', status: 'called' }, headers: { accept: 'application/json' } });
+  assert.deepEqual(mark.json, { patient: 9001, status: 'called', label: 'Called' });
+  assert.equal((await call(port, 'POST', `/lists/${id}/status`, { form: { patient: '9001', status: 'bogus' } })).status, 400);
+  assert.equal((await call(port, 'POST', `/lists/${id}/status`, { form: { patient: '1234', status: 'called' }, headers: { accept: 'application/json' } })).status, 404);
+
+  const called = await call(port, 'GET', `/lists/${id}?show=called`);
+  assert.match(called.text, /Testerson/);
+  assert.doesNotMatch(called.text, /Sampleton, Bea/);
+
+  const csv = await call(port, 'GET', `/lists/${id}/export.csv`);
+  assert.match(csv.text, /Testerson,Alex,9001,1500\.00/);
+  assert.match(csv.text, /Called,jtester/);
+  assert.doesNotMatch(csv.text, /555-/);
+
+  // Someone else (not owner/admin) can't delete it; the maker can.
+  assert.equal((await call(port, 'POST', `/lists/${id}/delete`, { user: 'other' })).status, 403);
+  const del = await call(port, 'POST', `/lists/${id}/delete`);
+  assert.equal(del.headers.location, '/lists?deleted=1');
+  assert.equal((await call(port, 'GET', `/lists/${id}`)).status, 404);
+}));
+
+test('a list is made from the search on the server, never from PatNums the browser sends', () => withModule(async ({ port }) => {
+  const save = await call(port, 'POST', '/lists', { form: { q: 'recall=1', name: 'x', patients: '1,2,3' } });
+  const id = save.headers.location.match(/\/lists\/([0-9a-f]{12})/)[1];
+  const page = await call(port, 'GET', `/lists/${id}`);
+  assert.match(page.text, /Mockford, Cy/);
+  assert.match(page.text, /0\/1 done/);
+}));
+
+test('CSV cells that look like formulas are made safe', () => {
+  const { csvCell } = require('../lib/render');
+  assert.equal(csvCell('=HYPERLINK("x")'), '"\'=HYPERLINK(""x"")"');
+  assert.equal(csvCell('-1'), "'-1");
+  assert.equal(csvCell('Smith, Jo'), '"Smith, Jo"');
+});
+
+test('TDC_DEMO_ONLY: a real Open Dental pauses patient pages and the phone lookup', () => withModule(async ({ port }, gateway) => {
+  const page = await call(port, 'GET', '/?planned=1');
+  assert.equal(page.status, 503);
+  assert.match(page.text, /not available here/);
+  assert.doesNotMatch(page.text, /Testerson/);
+  assert.equal((await call(port, 'GET', '/phone?patient=9001')).status, 503);
+  assert.equal((await call(port, 'GET', '/tiles/unscheduled')).json.value, 'Paused');
+  assert.ok(!gateway.calls.some((c) => /patients|reports/.test(c)), 'nothing read from the real one');
+}, { gateway: { opendental: 'real' } }));
+
+test('in the office (TDC_DEMO_ONLY unset) a real Open Dental works', () => withModule(async ({ port }) => {
+  assert.equal((await call(port, 'GET', '/?planned=1')).status, 200);
+}, { gateway: { opendental: 'real' }, module: { demoOnly: false } }));
