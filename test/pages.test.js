@@ -188,7 +188,8 @@ test('call notes: confirm first, then a commlog in Open Dental; only a marker ke
     { PatNum: 9001, Mode_: 'Phone', SentOrReceived: 'Sent', Note: 'Treatment Finder call (by jtester): Left voicemail' });
 
   const recent = await call(port, 'GET', '/commlogs?patient=9001', { headers: { accept: 'application/json' } });
-  assert.equal(recent.json.notes[0].note, 'Treatment Finder call (by jtester): Left voicemail');
+  assert.equal(recent.json.notes[0].note, 'Treatment Finder call (by jtester): Left voicemail', 'newest first');
+  assert.equal(recent.json.notes[1].note, 'Old statement\nline two');
 
   const onDisk = fs.readFileSync(path.join(listsDir, 'lists.json'), 'utf8');
   assert.doesNotMatch(onDisk, /voicemail/i, 'no note text on disk');

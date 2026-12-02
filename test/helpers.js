@@ -103,7 +103,9 @@ function startFakeGateway({ opendental = 'demo', finderPatients = null, commlogs
           notes.push(c);
           return send(201, c);
         }
-        return send(200, notes.filter((c) => String(c.PatNum) === url.searchParams.get('PatNum')));
+        // Like Open Dental: oldest first, an old one with Windows line ends first.
+        const old = { CommlogNum: 1, PatNum: 9001, CommDateTime: '2019-09-03 00:00:00', Mode_: 'Text', Note: 'Old statement\r\nline two' };
+        return send(200, [old, ...notes].filter((c) => String(c.PatNum) === url.searchParams.get('PatNum')));
       }
       const pm = url.pathname.match(/^\/v1\/od\/patients\/(\d+)$/);
       if (pm) return PEOPLE[pm[1]] ? send(200, { PatNum: Number(pm[1]), ...PEOPLE[pm[1]], WirelessPhone: '(000) 555-0199', HmPhone: '', WkPhone: '', Birthdate: '1980-01-01', Email: 'x@example.invalid', Address: '1 Nowhere St' }) : send(404, { error: { message: 'not found' } });
