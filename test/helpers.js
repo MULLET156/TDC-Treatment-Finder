@@ -80,7 +80,7 @@ function fakeRows(name, params) {
 }
 
 /** A pretend gateway. opendental: what /health reports ("demo" | "real" | "not-set"). */
-function startFakeGateway({ opendental = 'demo', finderPatients = null, commlogs = true, newReports = true, limitHit = [] } = {}) {
+function startFakeGateway({ opendental = 'demo', finderPatients = null, commlogs = true, newReports = true, limitHit = [], slowMs = 0 } = {}) {
   fakeRows.newReports = newReports;
   const calls = [];
   const notes = [];
@@ -111,6 +111,7 @@ function startFakeGateway({ opendental = 'demo', finderPatients = null, commlogs
       if (pm) return PEOPLE[pm[1]] ? send(200, { PatNum: Number(pm[1]), ...PEOPLE[pm[1]], WirelessPhone: '(000) 555-0199', HmPhone: '', WkPhone: '', Birthdate: '1980-01-01', Email: 'x@example.invalid', Address: '1 Nowhere St' }) : send(404, { error: { message: 'not found' } });
       const m = url.pathname.match(/^\/v1\/reports\/([a-z0-9_]+)$/);
       if (!m) return send(403, { error: { message: 'not allowed' } });
+      if (slowMs && m[1] !== 'unscheduled_totals') return setTimeout(() => send(200, { report: m[1], count: 0, truncated: false, rows: [] }), slowMs);
       const params = (body && JSON.parse(body).params) || {};
       calls.push(m[1]);
       const rows = m[1] === 'finder_patients' && finderPatients ? finderPatients(params) : fakeRows(m[1], params);
@@ -126,9 +127,9 @@ function startFakeGateway({ opendental = 'demo', finderPatients = null, commlogs
 
 const tmpDir = (p = 'finder-test-') => fs.mkdtempSync(path.join(os.tmpdir(), p));
 
-async function startModule({ gateway, demoOnly = true, today = TODAY, listsDir = tmpDir() } = {}) {
+async function startModule({ gateway, demoOnly = true, today = TODAY, listsDir = tmpDir(), timeoutMs } = {}) {
   const logs = [];
-  const data = createData({ gatewayUrl: `http://127.0.0.1:${gateway.address().port}`, gatewayKey: KEY, demoOnly });
+  const data = createData({ gatewayUrl: `http://127.0.0.1:${gateway.address().port}`, gatewayKey: KEY, demoOnly, ...(timeoutMs ? { timeoutMs } : {}) });
   const app = createApp({ secret: SECRET, data, lists: createLists(listsDir), searches: createSearches(listsDir), log: (o) => logs.push(JSON.stringify(o)), today: () => today });
   await new Promise((r) => app.listen(0, '127.0.0.1', r));
   return { app, data, logs, listsDir, port: app.address().port };

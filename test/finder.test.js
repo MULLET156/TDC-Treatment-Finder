@@ -157,3 +157,27 @@ test('a count that hit the report limit says so ("5,000+"), never a cap that loo
     assert.equal(c.planned, 2);
   } finally { await close(gw); }
 });
+
+test('#13: a search runs its reports once; re-sorting and paging reuse it for 60 s', async () => {
+  const gw = await startFakeGateway();
+  try {
+    const data = createData({ gatewayUrl: `http://127.0.0.1:${gw.address().port}`, gatewayKey: KEY, demoOnly: true });
+    const p1 = await F.find(data, q('planned=1'), { today: TODAY, settings, pageSize: 1 });
+    assert.equal(p1.total, 2);
+    assert.equal(p1.pages, 2);
+    assert.deepEqual(p1.rows.map((r) => r.patNum), [9001]);
+    assert.equal(p1.plannedTotal, 2140, 'the total covers every match, not just the page');
+    const before = gw.calls.filter((c) => c === 'unscheduled_by_patient').length;
+    const p2 = await F.find(data, q('planned=1'), { today: TODAY, settings, pageSize: 1, page: 1 });
+    assert.deepEqual(p2.rows.map((r) => r.patNum), [9002]);
+    const byName = await F.find(data, q('planned=1&sort=name&dir=desc'), { today: TODAY, settings });
+    assert.deepEqual(byName.rows.map((r) => r.patNum), [9001, 9002]);
+    assert.equal(gw.calls.filter((c) => c === 'unscheduled_by_patient').length, before, 'no new search for page 2 or a new sort');
+    // Only the page's patients get their columns read.
+    const ins = gw.calls.filter((c) => c === 'insurance_remaining').length;
+    assert.ok(ins >= 1);
+    // Sorting by a column the filters didn't read reads it for every match, then sorts.
+    const byBen = await F.find(data, q('planned=1&sort=benefits'), { today: TODAY, settings, pageSize: 1 });
+    assert.deepEqual(byBen.rows.map((r) => r.patNum), [9001], '$1,200 left beats no insurance');
+  } finally { await close(gw); }
+});
