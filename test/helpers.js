@@ -59,13 +59,29 @@ function fakeRows(name, params) {
         { ...who(n), Category: 'FMX', LastDate: '2024-01-01', CoveredNow: false },
         { ...who(n), Category: 'PANO', LastDate: null, CoveredNow: null },
       ]), params);
+    case 'unscheduled_by_patient': {
+      if (!fakeRows.newReports) return null;
+      const by = new Map();
+      for (const r of fakeRows('unscheduled_treatment', params)) {
+        const x = by.get(r.PatNum) || { PatNum: r.PatNum, LName: r.LName, FName: r.FName, Procedures: 0, Total: 0, OldestDateTP: r.DateTP, Codes: [] };
+        x.Procedures++; x.Total += r.Fee; if (r.DateTP < x.OldestDateTP) x.OldestDateTP = r.DateTP; if (!x.Codes.includes(r.ProcCode)) x.Codes.push(r.ProcCode);
+        by.set(r.PatNum, x);
+      }
+      return [...by.values()].filter((x) => params.min_total === undefined || x.Total >= params.min_total);
+    }
+    case 'unscheduled_totals': {
+      if (!fakeRows.newReports) return null;
+      const rows = fakeRows('unscheduled_treatment', params);
+      return [{ Patients: new Set(rows.map((r) => r.PatNum)).size, Procedures: rows.length, Total: rows.reduce((a, r) => a + r.Fee, 0) }];
+    }
     default:
       return null; // finder_patients: not released yet (opendental-claude#51)
   }
 }
 
 /** A pretend gateway. opendental: what /health reports ("demo" | "real" | "not-set"). */
-function startFakeGateway({ opendental = 'demo', finderPatients = null } = {}) {
+function startFakeGateway({ opendental = 'demo', finderPatients = null, newReports = true, limitHit = [] } = {}) {
+  fakeRows.newReports = newReports;
   const calls = [];
   const server = http.createServer((req, res) => {
     let body = '';
@@ -86,7 +102,7 @@ function startFakeGateway({ opendental = 'demo', finderPatients = null } = {}) {
       calls.push(m[1]);
       const rows = m[1] === 'finder_patients' && finderPatients ? finderPatients(params) : fakeRows(m[1], params);
       if (!rows) return send(404, { error: { message: 'Unknown report' } });
-      return send(200, { report: m[1], count: rows.length, truncated: false, rows });
+      return send(200, { report: m[1], count: rows.length, truncated: limitHit.includes(m[1]), rows });
     });
   });
   server.opendental = opendental;

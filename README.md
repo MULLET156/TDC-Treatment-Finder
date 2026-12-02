@@ -77,7 +77,7 @@ These use the `finder_patients` report (opendental-claude 0.28.0 or newer, in th
 
 ## Settings
 
-Everything is set in the Dashboard. On a test PC, `.env` holds (see `.env.example`): `PORT` (3102), `MODULE_SECRET`, `GATEWAY_URL`, `GATEWAY_KEY`, `TDC_DEMO_ONLY`, and when x-rays count as due: `XRAY_BWX_MONTHS` (12), `XRAY_FMX_MONTHS` (60), `XRAY_PANO_MONTHS` (60). The office time zone comes from the Dashboard (Settings → Office). Hygiene codes are set once in the gateway and never counted in planned treatment.
+Everything is set in the Dashboard. On a test PC, `.env` holds (see `.env.example`): `PORT` (3102), `MODULE_SECRET`, `GATEWAY_URL`, `GATEWAY_KEY`, `TDC_DEMO_ONLY`, and when x-rays count as due: `XRAY_BWX_MONTHS` (12), `XRAY_FMX_MONTHS` (60), `XRAY_PANO_MONTHS` (60), and `INSURANCE_LOW` (500): benefits left below it show amber, at or above it green, same as the Daysheet. The office time zone comes from the Dashboard (Settings → Office). Hygiene codes are set once in the gateway and never counted in planned treatment.
 
 ## What it keeps
 

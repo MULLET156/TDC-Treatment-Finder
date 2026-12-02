@@ -80,6 +80,20 @@
       .catch(function () { toast('Could not save. Try again.'); });
   });
 
+  // ---- Quick-pick counts: loaded after the page so it shows at once (#9).
+  var stats = document.querySelector('[data-counts]');
+  if (stats && window.fetch) {
+    fetch(stats.getAttribute('data-counts'), { headers: { Accept: 'application/json' }, credentials: 'same-origin' })
+      .then(function (r) { return r.ok ? r.json() : Promise.reject(r.status); })
+      .then(function (d) {
+        stats.querySelectorAll('[data-count]').forEach(function (a) {
+          var v = d[a.getAttribute('data-count')];
+          a.querySelector('.tdc-stat-count').textContent = v === null || v === undefined ? '–' : (typeof v === 'number' ? v.toLocaleString('en-US') : v);
+        });
+      })
+      .catch(function () { stats.querySelectorAll('.tdc-stat-count').forEach(function (c) { if (c.textContent === '…') c.textContent = '–'; }); });
+  }
+
   // ---- Phones: close the filter panel once there are results, so the list shows first.
   var filters = document.getElementById('fi-filters');
   if (filters && filters.getAttribute('data-has') && window.matchMedia('(max-width: 640px)').matches && document.querySelector('[data-row]')) {
