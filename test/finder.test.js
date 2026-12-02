@@ -125,6 +125,7 @@ test('tile summary: total and patients', async () => {
 });
 
 test('quick picks use icons the shared header draws (CONTRACT §4 / shell.js)', () => {
-  const known = ['calendar', 'search', 'chart', 'box', 'home', 'settings', 'user', 'bell', 'alert', 'clock', 'check', 'list', 'plus', 'history', 'dollar', 'pulse', 'filter', 'down', 'x'];
+  const known = ['calendar', 'search', 'chart', 'box', 'home', 'settings', 'user', 'bell', 'alert', 'clock', 'check', 'list', 'plus', 'history', 'dollar', 'pulse', 'filter', 'down', 'x', 'shield'];
+  assert.equal(F.PRESETS.find((p) => p.id === 'benefits').icon, 'shield', 'DESIGN §5 Icons: shield means insurance');
   for (const p of F.PRESETS) assert.ok(known.includes(p.icon), `${p.id}: ${p.icon}`);
 });
