@@ -85,3 +85,45 @@ test('no secret from the Dashboard yet: signed pages wait, /health answers', asy
     await close(app);
   }
 });
+
+test('recheck file (CONTRACT §8): cache cleared, demo/real checked again, file deleted', async () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const { createModuleSettings } = require('../lib/settings');
+  const dir = tmpLists();
+  const file = path.join(dir, 'module.env');
+  fs.writeFileSync(file, `MODULE_SECRET=${SECRET}\nGATEWAY_KEY=${KEY}\n`);
+  let ran = 0;
+  const s = createModuleSettings({ env: {}, file, onRecheck: async () => { ran++; } });
+  fs.writeFileSync(path.join(dir, 'recheck'), '');
+  await s.checkRecheck();
+  assert.equal(ran, 1);
+  assert.equal(fs.existsSync(path.join(dir, 'recheck')), false, 'deleted once done');
+  await s.checkRecheck();
+  assert.equal(ran, 1, 'nothing to do without the file');
+
+  // A failed re-check keeps the file for the next try.
+  const s2 = createModuleSettings({ env: {}, file, onRecheck: async () => { throw new Error('gateway down'); } });
+  fs.writeFileSync(path.join(dir, 'recheck'), '');
+  await s2.checkRecheck();
+  assert.equal(fs.existsSync(path.join(dir, 'recheck')), true);
+});
+
+test('data.recheck forgets cached answers and checks the gateway again', async () => {
+  const gw = await startFakeGateway();
+  try {
+    const data = createData({ gatewayUrl: `http://127.0.0.1:${gw.address().port}`, gatewayKey: KEY, demoOnly: true });
+    await data.ready();
+    await data.report('recall_overdue', { limit: 10 });
+    const before = gw.calls.filter((c) => c === 'recall_overdue').length;
+    await data.report('recall_overdue', { limit: 10 });
+    assert.equal(gw.calls.filter((c) => c === 'recall_overdue').length, before, 'cached');
+    gw.opendental = 'real';
+    await data.recheck();
+    assert.equal(data.status().ok, false, 'demo-only module now refuses the real Open Dental');
+    gw.opendental = 'demo';
+    await data.recheck();
+    await data.report('recall_overdue', { limit: 10 });
+    assert.equal(gw.calls.filter((c) => c === 'recall_overdue').length, before + 1, 'asked again after the recheck');
+  } finally { await close(gw); }
+});

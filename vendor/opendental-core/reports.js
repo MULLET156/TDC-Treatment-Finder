@@ -204,6 +204,30 @@ function xrayRow(r) {
 
 // ------------------------------------------------------------------ catalog
 
+/**
+ * Unscheduled treatment (issue #66): what unscheduled_treatment, unscheduled_by_patient and
+ * unscheduled_totals all count, so the list, the patient rows and the totals always agree.
+ */
+function unscheduledFromWhere(p) {
+  return `FROM procedurelog pl
+JOIN patient p ON p.PatNum = pl.PatNum
+JOIN procedurecode pc ON pc.CodeNum = pl.CodeNum
+LEFT JOIN provider pr ON pr.ProvNum = pl.ProvNum
+LEFT JOIN definition d ON d.DefNum = pl.Priority
+WHERE pl.ProcStatus = 1 AND p.PatStatus = 0
+  AND NOT EXISTS (SELECT 1 FROM appointment a WHERE a.AptNum = pl.AptNum AND a.AptStatus = 1 AND a.AptDateTime >= CURDATE())${and(p.include_hygiene !== "true" && `pc.ProcCode NOT IN (${p.hygiene_codes})`)}${and(p.provider && `pl.ProvNum = ${p.provider}`)}${and(p.codes && `pc.ProcCode IN (${p.codes})`)}${and(p.min_fee && `${PROD} >= ${p.min_fee}`)}${and(p.patients && `pl.PatNum IN (${p.patients})`)}`;
+}
+
+const UNSCHEDULED_FILTERS = {
+  provider: { type: "id" },
+  codes: { type: "codes" },
+  min_fee: { type: "money" },
+  min_total: { type: "money" },
+  hygiene_codes: { type: "codes", default: DEFAULT_HYGIENE_CODES },
+  include_hygiene: { type: enumType("true", "false"), default: "false" },
+  patients: { type: "ids" },
+};
+
 const REPORTS = {
   production_by_provider: {
     category: "production",
@@ -518,7 +542,7 @@ ORDER BY lc.DateTimeCreated, lc.LabCaseNum LIMIT ${Math.min(Math.max(Number(p.li
   unscheduled_treatment: {
     category: "treatment",
     description:
-      "Treatment-planned procedures that are not on a scheduled (future) appointment, for active patients. Hygiene codes are left out unless include_hygiene=true; hygiene_codes sets that list. min_fee filters single procedures, min_total filters patients by their unscheduled total.",
+      "Treatment-planned procedures that are not on a scheduled (future) appointment, for active patients, one row per procedure. Hygiene codes are left out unless include_hygiene=true; hygiene_codes sets that list. min_fee filters single procedures, min_total filters patients by their unscheduled total. Stops at limit (truncated: true): for whole-office lists use unscheduled_by_patient, for totals unscheduled_totals.",
     params: {
       provider: { type: "id" },
       codes: { type: "codes" },
@@ -532,13 +556,7 @@ ORDER BY lc.DateTimeCreated, lc.LabCaseNum LIMIT ${Math.min(Math.max(Number(p.li
     columns: ["PatNum", "LName", "FName", "ProcNum", "ProcCode", "Descript", "ToothNum", "Surf", "Fee", "DateTP", "Priority", "PatientTotal", "PatientOldestDateTP", "AsOf"],
     sql: (p) => `SELECT pl.PatNum, p.LName, p.FName, pl.ProcNum, pc.ProcCode, pc.Descript, pl.ToothNum, pl.Surf,
   ROUND(${PROD}, 2) AS Fee, pl.ProvNum, pr.Abbr AS Provider, pl.DateTP, IFNULL(d.ItemName, '') AS Priority, pl.AptNum, CURDATE() AS AsOf
-FROM procedurelog pl
-JOIN patient p ON p.PatNum = pl.PatNum
-JOIN procedurecode pc ON pc.CodeNum = pl.CodeNum
-LEFT JOIN provider pr ON pr.ProvNum = pl.ProvNum
-LEFT JOIN definition d ON d.DefNum = pl.Priority
-WHERE pl.ProcStatus = 1 AND p.PatStatus = 0
-  AND NOT EXISTS (SELECT 1 FROM appointment a WHERE a.AptNum = pl.AptNum AND a.AptStatus = 1 AND a.AptDateTime >= CURDATE())${and(p.include_hygiene !== "true" && `pc.ProcCode NOT IN (${p.hygiene_codes})`)}${and(p.provider && `pl.ProvNum = ${p.provider}`)}${and(p.codes && `pc.ProcCode IN (${p.codes})`)}${and(p.min_fee && `${PROD} >= ${p.min_fee}`)}${and(p.patients && `pl.PatNum IN (${p.patients})`)}
+${unscheduledFromWhere(p)}
 ORDER BY p.LName, p.FName, pl.PatNum, pl.DateTP, pl.ProcNum LIMIT ${cap(p.limit)}`,
     post(rows, p) {
       const totals = new Map();
@@ -552,6 +570,34 @@ ORDER BY p.LName, p.FName, pl.PatNum, pl.DateTP, pl.ProcNum LIMIT ${cap(p.limit)
         .map((r) => ({ ...r, Fee: Number(r.Fee), DateTP: dateOnly(r.DateTP), AsOf: dateOnly(r.AsOf), PatientTotal: totals.get(r.PatNum), PatientOldestDateTP: oldest.get(r.PatNum) || null }))
         .filter((r) => p.min_total === undefined || r.PatientTotal >= p.min_total);
     },
+  },
+
+  unscheduled_by_patient: {
+    category: "treatment",
+    description:
+      "Unscheduled treatment, one row per patient (issue #66): how many procedures, their total, the oldest plan date and the codes. Same filters as unscheduled_treatment. Use this for lists; it fits every patient where the per-procedure list would stop at its limit.",
+    params: { ...UNSCHEDULED_FILTERS, limit: { type: "int", default: 5000 } },
+    columns: ["PatNum", "LName", "FName", "Procedures", "Total", "OldestDateTP", "Codes", "AsOf"],
+    sql: (p) => `SELECT pl.PatNum, p.LName, p.FName, COUNT(*) AS Procedures, ROUND(SUM(${PROD}), 2) AS Total, MIN(pl.DateTP) AS OldestDateTP,
+  GROUP_CONCAT(DISTINCT pc.ProcCode ORDER BY pc.ProcCode SEPARATOR ',') AS Codes, CURDATE() AS AsOf
+${unscheduledFromWhere(p)}
+GROUP BY pl.PatNum, p.LName, p.FName${p.min_total !== undefined ? `
+HAVING Total >= ${p.min_total}` : ""}
+ORDER BY p.LName, p.FName, pl.PatNum LIMIT ${cap(p.limit)}`,
+    post: (rows) => rows.map((r) => ({ ...r, Procedures: Number(r.Procedures), Total: round2(r.Total), OldestDateTP: dateOnly(r.OldestDateTP), Codes: r.Codes ? String(r.Codes).split(",") : [], AsOf: dateOnly(r.AsOf) })),
+  },
+
+  unscheduled_totals: {
+    category: "treatment",
+    description: "Unscheduled treatment totals (issue #66): patients, procedures and dollars, never cut off by a row limit. Same filters as unscheduled_treatment.",
+    params: { ...UNSCHEDULED_FILTERS },
+    columns: ["Patients", "Procedures", "Total", "AsOf"],
+    sql: (p) => `SELECT COUNT(*) AS Patients, IFNULL(SUM(x.n), 0) AS Procedures, ROUND(IFNULL(SUM(x.t), 0), 2) AS Total, CURDATE() AS AsOf
+FROM (SELECT pl.PatNum, COUNT(*) AS n, SUM(${PROD}) AS t
+${unscheduledFromWhere(p)}
+GROUP BY pl.PatNum${p.min_total !== undefined ? `
+HAVING t >= ${p.min_total}` : ""}) x`,
+    post: (rows) => rows.map((r) => ({ Patients: Number(r.Patients), Procedures: Number(r.Procedures), Total: round2(r.Total), AsOf: dateOnly(r.AsOf) })),
   },
 
   finder_patients: {
@@ -648,17 +694,160 @@ LEFT JOIN carrier ca ON ca.CarrierNum = ip.CarrierNum`;
     post: (rows) => rows.map(xrayRow),
   },
 
+  insurance_coverage: {
+    category: "insurance",
+    description:
+      "Every insurance plan one patient has (all ordinals), as recorded in Open Dental: subscriber, plan, carrier and payer ID, how many patients share the plan, this benefit year's annual maximum and use, and the individual deductible and how much of it is met. Not a live check with the insurer (issue #55).",
+    params: { patient: { type: "id", required: true } },
+    columns: ["PatPlanNum", "Ordinal", "Relationship", "PatID", "InsSubNum", "Subscriber", "SubscriberName", "SubscriberID", "DateEffective", "DateTerm", "PlanNum", "GroupName", "GroupNum", "MonthRenew", "PlanType", "PlanNote", "CarrierNum", "CarrierName", "ElectID", "Phone", "Address", "City", "State", "Zip", "PatientsOnPlan", "BenefitYearStart", "AnnualMax", "Used", "Remaining", "DeductibleInd", "DeductibleMet", "IsEstimate", "AsOf"],
+    sql: (p) => `SELECT t.*,
+  (SELECT ROUND(IFNULL(SUM(CASE WHEN cp.Status = 0 THEN cp.InsPayEst ELSE cp.InsPayAmt END), 0), 2) FROM claimproc cp
+    WHERE cp.PatNum = t.PatNum AND cp.InsSubNum = t.InsSubNum AND cp.Status IN (0, 1, 3, 4, 9)
+      AND cp.ProcDate >= t.BenefitYearStart AND cp.ProcDate < DATE_ADD(t.BenefitYearStart, INTERVAL 1 YEAR)) AS Used,
+  (SELECT ROUND(IFNULL(SUM(cp.DedApplied), 0), 2) FROM claimproc cp
+    WHERE cp.PatNum = t.PatNum AND cp.InsSubNum = t.InsSubNum AND cp.Status IN (0, 1, 3, 4, 9)
+      AND cp.ProcDate >= t.BenefitYearStart AND cp.ProcDate < DATE_ADD(t.BenefitYearStart, INTERVAL 1 YEAR)) AS DeductibleMet
+FROM (SELECT pp.PatNum, pp.PatPlanNum, pp.Ordinal, pp.Relationship, pp.PatID,
+    isub.InsSubNum, isub.Subscriber, CONCAT(sp.LName, ', ', sp.FName) AS SubscriberName, isub.SubscriberID, isub.DateEffective, isub.DateTerm,
+    ip.PlanNum, ip.GroupName, ip.GroupNum, ip.MonthRenew, ip.PlanType, LEFT(ip.PlanNote, 500) AS PlanNote,
+    ca.CarrierNum, ca.CarrierName, ca.ElectID, ca.Phone, ca.Address, ca.City, ca.State, ca.Zip,
+    (SELECT COUNT(DISTINCT pp2.PatNum) FROM patplan pp2 JOIN inssub s2 ON s2.InsSubNum = pp2.InsSubNum WHERE s2.PlanNum = ip.PlanNum) AS PatientsOnPlan,
+    CASE WHEN ip.MonthRenew IN (0, 1) THEN MAKEDATE(YEAR(CURDATE()), 1)
+         WHEN ip.MonthRenew <= MONTH(CURDATE()) THEN STR_TO_DATE(CONCAT(YEAR(CURDATE()), '-', ip.MonthRenew, '-01'), '%Y-%m-%d')
+         ELSE STR_TO_DATE(CONCAT(YEAR(CURDATE()) - 1, '-', ip.MonthRenew, '-01'), '%Y-%m-%d') END AS BenefitYearStart,
+    (SELECT b.MonetaryAmt FROM benefit b
+      WHERE b.BenefitType = 5 AND b.CovCatNum = 0 AND b.CodeNum = 0 AND b.MonetaryAmt > 0 AND b.QuantityQualifier = 0
+        AND b.TimePeriod IN (1, 2) AND b.CoverageLevel <> 2 AND (b.PlanNum = ip.PlanNum OR b.PatPlanNum = pp.PatPlanNum)
+      ORDER BY b.PatPlanNum DESC, b.BenefitNum LIMIT 1) AS AnnualMax,
+    (SELECT b.MonetaryAmt FROM benefit b
+      WHERE b.BenefitType = 2 AND b.CovCatNum = 0 AND b.CodeNum = 0 AND b.MonetaryAmt >= 0 AND b.CoverageLevel = 1
+        AND b.TimePeriod IN (1, 2) AND (b.PlanNum = ip.PlanNum OR b.PatPlanNum = pp.PatPlanNum)
+      ORDER BY b.PatPlanNum DESC, b.BenefitNum LIMIT 1) AS DeductibleInd,
+    CURDATE() AS AsOf
+  FROM patplan pp
+  JOIN inssub isub ON isub.InsSubNum = pp.InsSubNum
+  JOIN insplan ip ON ip.PlanNum = isub.PlanNum
+  JOIN carrier ca ON ca.CarrierNum = ip.CarrierNum
+  LEFT JOIN patient sp ON sp.PatNum = isub.Subscriber
+  WHERE pp.PatNum = ${p.patient}) t
+ORDER BY t.Ordinal, t.PatPlanNum`,
+    post: (rows) =>
+      rows.map((r) => {
+        const num = (v) => (v === null || v === undefined || v === "" ? null : Number(v));
+        const max = num(r.AnnualMax);
+        const used = round2(Number(r.Used || 0));
+        const { PatNum, ...rest } = r;
+        return {
+          ...rest,
+          Ordinal: Number(r.Ordinal),
+          Relationship: Number(r.Relationship),
+          MonthRenew: Number(r.MonthRenew),
+          PatientsOnPlan: Number(r.PatientsOnPlan),
+          DateEffective: dateOnly(r.DateEffective),
+          DateTerm: dateOnly(r.DateTerm),
+          BenefitYearStart: dateOnly(r.BenefitYearStart),
+          AnnualMax: max,
+          Used: used,
+          Remaining: max === null ? null : Math.max(0, round2(max - used)),
+          DeductibleInd: num(r.DeductibleInd),
+          DeductibleMet: round2(Number(r.DeductibleMet || 0)),
+          IsEstimate: true,
+          AsOf: dateOnly(r.AsOf),
+        };
+      }),
+  },
+
+  insurance_benefits: {
+    category: "insurance",
+    description:
+      "The benefit rows of some insurance plans (plans) and patient-level overrides (patplans), as recorded in Open Dental, with coverage category, procedure code and code group names. Raw rows; the Insurance module puts them into words (issue #55).",
+    params: { plans: { type: "ids" }, patplans: { type: "ids" }, limit: { type: "int", default: 2000 } },
+    check: (p) => {
+      if (!p.plans && !p.patplans) throw new Error("give plans and/or patplans");
+    },
+    columns: ["BenefitNum", "PlanNum", "PatPlanNum", "CovCatNum", "CovCatName", "EbenefitCat", "BenefitType", "Percent", "MonetaryAmt", "TimePeriod", "QuantityQualifier", "Quantity", "CodeNum", "ProcCode", "CodeGroupNum", "CodeGroupName", "CoverageLevel"],
+    sql: (p) => `SELECT b.BenefitNum, b.PlanNum, b.PatPlanNum, b.CovCatNum, cc.Description AS CovCatName, cc.EbenefitCat,
+  b.BenefitType, b.Percent, b.MonetaryAmt, b.TimePeriod, b.QuantityQualifier, b.Quantity, b.CodeNum, pc.ProcCode,
+  b.CodeGroupNum, cg.GroupName AS CodeGroupName, b.CoverageLevel
+FROM benefit b
+LEFT JOIN covcat cc ON cc.CovCatNum = b.CovCatNum
+LEFT JOIN procedurecode pc ON pc.CodeNum = b.CodeNum
+LEFT JOIN codegroup cg ON cg.CodeGroupNum = b.CodeGroupNum
+WHERE ${[p.plans && `b.PlanNum IN (${p.plans})`, p.patplans && `b.PatPlanNum IN (${p.patplans})`].filter(Boolean).join(" OR ")}
+ORDER BY b.PlanNum, b.PatPlanNum, b.BenefitNum LIMIT ${cap(p.limit)}`,
+    post: (rows) =>
+      rows.map((r) => {
+        const out = { ...r };
+        for (const k of ["BenefitNum", "PlanNum", "PatPlanNum", "CovCatNum", "EbenefitCat", "BenefitType", "Percent", "MonetaryAmt", "TimePeriod", "QuantityQualifier", "Quantity", "CodeNum", "CodeGroupNum", "CoverageLevel"]) {
+          out[k] = r[k] === null || r[k] === undefined || r[k] === "" ? null : Number(r[k]);
+        }
+        return out;
+      }),
+  },
+
+  insurance_verified: {
+    category: "insurance",
+    description:
+      "When each patient's insurance was last verified: the newer of (a) their newest commlog whose note starts with \"Benefits verified\" (what the Insurance module writes) and (b) Open Dental's own Insurance Verification date on any of their plans (enrollment on the patplan, or benefits on the plan). For some patients, or everyone on one day's schedule (issues #55, #56).",
+    params: { patients: { type: "ids" }, date: { type: "date" } },
+    check: (p) => {
+      if (!p.patients && !p.date) throw new Error("give patients or date");
+    },
+    columns: ["PatNum", "LastVerified"],
+    sql: (p) => `SELECT p.PatNum, NULLIF(GREATEST(
+    IFNULL((SELECT DATE(MAX(c.CommDateTime)) FROM commlog c WHERE c.PatNum = p.PatNum AND c.Note LIKE 'Benefits verified%'), '0001-01-01'),
+    IFNULL((SELECT DATE(MAX(iv.DateLastVerified)) FROM patplan pp JOIN insverify iv ON iv.FKey = pp.PatPlanNum AND iv.VerifyType = 2 WHERE pp.PatNum = p.PatNum), '0001-01-01'),
+    IFNULL((SELECT DATE(MAX(iv.DateLastVerified)) FROM patplan pp JOIN inssub s ON s.InsSubNum = pp.InsSubNum JOIN insverify iv ON iv.FKey = s.PlanNum AND iv.VerifyType = 1 WHERE pp.PatNum = p.PatNum), '0001-01-01')
+  ), '0001-01-01') AS LastVerified
+FROM patient p
+WHERE ${[
+      p.patients && `p.PatNum IN (${p.patients})`,
+      p.date && `p.PatNum IN (SELECT a.PatNum FROM appointment a WHERE a.AptDateTime >= ${p.date} AND a.AptDateTime < DATE_ADD(${p.date}, INTERVAL 1 DAY) AND a.AptStatus IN (1, 2))`,
+    ]
+      .filter(Boolean)
+      .join(" AND ")}
+ORDER BY p.PatNum LIMIT 5000`,
+    post: (rows) => rows.map((r) => ({ PatNum: Number(r.PatNum), LastVerified: dateOnly(r.LastVerified) })),
+  },
+
+  insurance_verify_dates: {
+    category: "insurance",
+    description: "Open Dental's own Insurance Verification dates for some patplans: the patient's enrollment (on the patplan) and the plan's benefits (on its plan). Null when never verified. For the Insurance tools' read-back (issue #56).",
+    params: { patplans: { type: "ids", required: true } },
+    columns: ["PatPlanNum", "PatNum", "PlanNum", "EnrollmentVerified", "BenefitsVerified"],
+    sql: (p) => `SELECT pp.PatPlanNum, pp.PatNum, s.PlanNum,
+  (SELECT DATE(MAX(iv.DateLastVerified)) FROM insverify iv WHERE iv.FKey = pp.PatPlanNum AND iv.VerifyType = 2) AS EnrollmentVerified,
+  (SELECT DATE(MAX(iv.DateLastVerified)) FROM insverify iv WHERE iv.FKey = s.PlanNum AND iv.VerifyType = 1) AS BenefitsVerified
+FROM patplan pp JOIN inssub s ON s.InsSubNum = pp.InsSubNum
+WHERE pp.PatPlanNum IN (${p.patplans})
+ORDER BY pp.PatPlanNum`,
+    post: (rows) =>
+      rows.map((r) => ({ PatPlanNum: Number(r.PatPlanNum), PatNum: Number(r.PatNum), PlanNum: Number(r.PlanNum), EnrollmentVerified: dateOnly(r.EnrollmentVerified) || null, BenefitsVerified: dateOnly(r.BenefitsVerified) || null })),
+  },
+
+  insurance_plan_usage: {
+    category: "insurance",
+    description: "How many subscribers and patients use each of some insurance plans, so a change to a shared plan can say who else it affects (issue #56).",
+    params: { plans: { type: "ids", required: true } },
+    columns: ["PlanNum", "Subscribers", "PatientsOnPlan"],
+    sql: (p) => `SELECT ip.PlanNum,
+  (SELECT COUNT(*) FROM inssub s WHERE s.PlanNum = ip.PlanNum) AS Subscribers,
+  (SELECT COUNT(DISTINCT pp.PatNum) FROM patplan pp JOIN inssub s ON s.InsSubNum = pp.InsSubNum WHERE s.PlanNum = ip.PlanNum) AS PatientsOnPlan
+FROM insplan ip WHERE ip.PlanNum IN (${p.plans}) ORDER BY ip.PlanNum`,
+    post: (rows) => rows.map((r) => ({ PlanNum: Number(r.PlanNum), Subscribers: Number(r.Subscribers), PatientsOnPlan: Number(r.PatientsOnPlan) })),
+  },
+
   insurance_remaining: {
     category: "patients",
     description:
       "ESTIMATE of each patient's primary dental plan for the current benefit year: annual maximum, insurance used so far (paid plus pending estimates) and remaining. Based on what's recorded in Open Dental, not a live check with the insurer.",
     params: { patients: { type: "ids" }, carrier: { type: "id" }, min_remaining: { type: "money" }, limit: { type: "int", default: 2000 } },
-    columns: ["PatNum", "LName", "FName", "Carrier", "BenefitYearStart", "AnnualMax", "Used", "Remaining", "IsEstimate", "AsOf"],
+    columns: ["PatNum", "LName", "FName", "Carrier", "BenefitYearStart", "AnnualMax", "Used", "Remaining", "IsEstimate", "LastVerified", "AsOf"],
     sql: (p) => `SELECT t.PatNum, t.LName, t.FName, t.Carrier, t.GroupName, t.BenefitYearStart, t.AnnualMax,
   (SELECT ROUND(IFNULL(SUM(CASE WHEN cp.Status = 0 THEN cp.InsPayEst ELSE cp.InsPayAmt END), 0), 2) FROM claimproc cp
     WHERE cp.PatNum = t.PatNum AND cp.InsSubNum = t.InsSubNum AND cp.Status IN (0, 1, 3, 4, 9)
       AND cp.ProcDate >= t.BenefitYearStart AND cp.ProcDate < DATE_ADD(t.BenefitYearStart, INTERVAL 1 YEAR)) AS Used,
-  t.AsOf
+  t.LastVerified, t.AsOf
 FROM (SELECT pp.PatNum, p.LName, p.FName, pp.InsSubNum, ca.CarrierName AS Carrier, ip.GroupName,
     CASE WHEN ip.MonthRenew IN (0, 1) THEN MAKEDATE(YEAR(CURDATE()), 1)
          WHEN ip.MonthRenew <= MONTH(CURDATE()) THEN STR_TO_DATE(CONCAT(YEAR(CURDATE()), '-', ip.MonthRenew, '-01'), '%Y-%m-%d')
@@ -667,6 +856,9 @@ FROM (SELECT pp.PatNum, p.LName, p.FName, pp.InsSubNum, ca.CarrierName AS Carrie
       WHERE b.BenefitType = 5 AND b.CovCatNum = 0 AND b.CodeNum = 0 AND b.MonetaryAmt > 0 AND b.QuantityQualifier = 0
         AND b.TimePeriod IN (1, 2) AND b.CoverageLevel <> 2 AND (b.PlanNum = ip.PlanNum OR b.PatPlanNum = pp.PatPlanNum)
       ORDER BY b.PatPlanNum DESC, b.BenefitNum LIMIT 1) AS AnnualMax,
+    NULLIF(GREATEST(
+      IFNULL((SELECT DATE(MAX(iv.DateLastVerified)) FROM insverify iv WHERE iv.FKey = pp.PatPlanNum AND iv.VerifyType = 2), '0001-01-01'),
+      IFNULL((SELECT DATE(MAX(iv.DateLastVerified)) FROM insverify iv WHERE iv.FKey = ip.PlanNum AND iv.VerifyType = 1), '0001-01-01')), '0001-01-01') AS LastVerified,
     CURDATE() AS AsOf
   FROM patplan pp
   JOIN patient p ON p.PatNum = pp.PatNum
@@ -687,6 +879,7 @@ ORDER BY t.LName, t.FName, t.PatNum LIMIT ${cap(p.limit)}`,
             Used: used,
             Remaining: max === null ? null : Math.max(0, round2(max - used)),
             IsEstimate: true,
+            LastVerified: dateOnly(r.LastVerified),
             AsOf: dateOnly(r.AsOf),
           };
         })
@@ -926,11 +1119,14 @@ async function runReport(od, name, input = {}, { limit } = {}) {
   const { def, values, raw } = parseReportParams(name, input);
   const result =
     od && typeof od.fakeReportRows === "function" ? await od.fakeReportRows(name, raw, { limit }) : await od.shortQuery(labelSql(name, raw, def.sql(values)), { limit });
+  // A report that reached its own LIMIT is cut off too (issue #66): say so, so pages can
+  // show "the first N" and never present part of a list as all of it.
+  const hitLimit = def.params.limit && values.limit !== undefined && result.rows.length >= cap(values.limit);
   let rows = def.post ? def.post(result.rows, raw) : result.rows;
   // Only the columns the pages use leave the gateway (issue #6: minimal data).
   const cols = (def.columnsFor && def.columnsFor(raw)) || def.columns;
   if (cols) rows = rows.map((r) => Object.fromEntries(cols.map((c) => [c, r[c] === undefined ? null : r[c]])));
-  return { rows, truncated: !!result.truncated };
+  return { rows, truncated: !!result.truncated || !!hitLimit, ...(hitLimit ? { limit: cap(values.limit) } : {}) };
 }
 
 function typeOf(spec) {

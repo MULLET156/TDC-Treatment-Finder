@@ -129,3 +129,31 @@ test('quick picks use icons the shared header draws (CONTRACT §4 / shell.js)', 
   assert.equal(F.PRESETS.find((p) => p.id === 'benefits').icon, 'shield', 'DESIGN §5 Icons: shield means insurance');
   for (const p of F.PRESETS) assert.ok(known.includes(p.icon), `${p.id}: ${p.icon}`);
 });
+
+test('unscheduled treatment uses the per-patient and totals reports (#9), and still works with an older gateway', async () => {
+  for (const newReports of [true, false]) {
+    const gw = await startFakeGateway({ newReports });
+    try {
+      const data = createData({ gatewayUrl: `http://127.0.0.1:${gw.address().port}`, gatewayKey: KEY, demoOnly: true });
+      const s = await F.unscheduledSummary(data);
+      assert.equal(s.total, 2140, `newReports=${newReports}`);
+      assert.equal(s.patients, 2);
+      const r = await F.find(data, q('planned=1&min=1000'), { today: TODAY, settings });
+      assert.deepEqual(r.rows.map((x) => x.patNum), [9001]);
+      const cat = await F.find(data, q('cat=surgery'), { today: TODAY, settings });
+      assert.deepEqual(cat.rows.map((x) => [x.patNum, x.planned]), [[9002, 400]]);
+      assert.equal(gw.calls.includes('unscheduled_by_patient'), true);
+      assert.equal(gw.calls.includes('unscheduled_totals'), true);
+    } finally { await close(gw); }
+  }
+});
+
+test('a count that hit the report limit says so ("5,000+"), never a cap that looks like a total (#9)', async () => {
+  const gw = await startFakeGateway({ limitHit: ['no_future_appointment'] });
+  try {
+    const data = createData({ gatewayUrl: `http://127.0.0.1:${gw.address().port}`, gatewayKey: KEY, demoOnly: true });
+    const c = await F.presetCounts(data);
+    assert.equal(c.nofuture, '1+');
+    assert.equal(c.planned, 2);
+  } finally { await close(gw); }
+});

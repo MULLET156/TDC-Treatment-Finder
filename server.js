@@ -41,6 +41,9 @@ let app; let data;
 const settings = createModuleSettings({
   env,
   file: managed ? sharedFile : null,
+  // CONTRACT §8: the Dashboard switched Open Dental (demo <-> real): drop every cached answer, check again.
+  onRecheck: async () => { if (app && app.clearCache) app.clearCache(); if (data) await data.recheck(); },
+  log: (o) => log({ time: new Date().toISOString(), ...o }),
   onChange: (v) => {
     if (!data) return;
     // Never log the values: only what changed.
