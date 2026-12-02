@@ -94,6 +94,94 @@
       .catch(function () { stats.querySelectorAll('.tdc-stat-count').forEach(function (c) { if (c.textContent === '…') c.textContent = '–'; }); });
   }
 
+  // ---- Call notes: quick phrases, recent notes when the box opens, inline Confirm.
+  document.addEventListener('click', function (e) {
+    var q = e.target.closest && e.target.closest('button[data-phrase]');
+    if (!q) return;
+    var ta = q.closest('form').querySelector('textarea');
+    ta.value = (ta.value.trim() ? ta.value.trim() + '. ' : '') + q.getAttribute('data-phrase');
+    ta.focus();
+  });
+
+  function loadRecent(box) {
+    var out = box.querySelector('.fi-note-recent');
+    if (!out || box.getAttribute('data-loaded')) return;
+    box.setAttribute('data-loaded', '1');
+    out.textContent = 'Loading notes from Open Dental…';
+    fetch(base + '/commlogs?patient=' + encodeURIComponent(box.getAttribute('data-patnum')), { headers: { Accept: 'application/json' }, credentials: 'same-origin' })
+      .then(function (r) { return r.ok ? r.json() : Promise.reject(r.status); })
+      .then(function (d) {
+        out.textContent = '';
+        if (d.notAllowed) { out.appendChild(el('p', { 'class': 'tdc-hint' }, 'Notes from Open Dental can’t be shown yet (the gateway hasn’t allowed it).')); return; }
+        if (!d.notes.length) { out.appendChild(el('p', { 'class': 'tdc-hint' }, 'No notes in this patient’s communication log yet.')); return; }
+        var ul = el('ul', { 'class': 'fi-note-list', 'aria-label': 'Recent communication log' });
+        d.notes.forEach(function (n) { ul.appendChild(noteItem(n.at, n.mode, n.note)); });
+        out.appendChild(el('p', { 'class': 'tdc-hint' }, 'Latest in Open Dental:'));
+        out.appendChild(ul);
+      })
+      .catch(function () { box.removeAttribute('data-loaded'); out.textContent = 'Could not load the notes.'; });
+  }
+  function noteItem(at, mode, text) {
+    var li = el('li');
+    li.appendChild(el('span', { 'class': 'tdc-mono tdc-muted' }, String(at).replace('T', ' ') + (mode && mode !== 'None' ? ' · ' + mode : '')));
+    li.appendChild(el('div', {}, text));
+    return li;
+  }
+  document.addEventListener('toggle', function (e) {
+    if (e.target.classList && e.target.classList.contains('fi-note') && e.target.open) loadRecent(e.target);
+  }, true);
+
+  document.addEventListener('submit', function (e) {
+    var form = e.target;
+    if (!form.classList.contains('fi-note-form') || !window.fetch) return;
+    e.preventDefault();
+    var ta = form.querySelector('textarea');
+    var text = ta.value.trim();
+    if (!text) { ta.focus(); return; }
+    var old = form.querySelector('.fi-confirm');
+    if (old) old.remove();
+    // Confirm before anything goes to Open Dental (PLAN.md: writes go through Confirm).
+    var box = el('div', { 'class': 'fi-confirm tdc-callout', 'data-status': 'info', role: 'group', 'aria-label': 'Confirm call note' });
+    var body = el('div');
+    body.appendChild(el('strong', {}, 'Add to Open Dental as a phone call?'));
+    body.appendChild(el('p', { style: 'margin:4px 0 8px;white-space:pre-wrap' }, text));
+    var yes = el('button', { type: 'button', 'class': 'tdc-btn tdc-btn-primary' }, 'Confirm');
+    var no = el('button', { type: 'button', 'class': 'tdc-btn' }, 'Edit');
+    var row = el('div', { 'class': 'tdc-btn-row' });
+    row.appendChild(yes); row.appendChild(no);
+    body.appendChild(row);
+    box.appendChild(body);
+    form.appendChild(box);
+    yes.focus();
+    no.addEventListener('click', function () { box.remove(); ta.focus(); });
+    yes.addEventListener('click', function () {
+      yes.disabled = true; yes.textContent = 'Saving…';
+      var p = new URLSearchParams();
+      p.set('patient', form.querySelector('[name=patient]').value);
+      p.set('note', text);
+      p.set('confirm', '1');
+      fetch(form.action, { method: 'POST', credentials: 'same-origin', headers: { Accept: 'application/json', 'Content-Type': 'application/x-www-form-urlencoded' }, body: p.toString() })
+        .then(function (r) { return r.json().then(function (d) { return r.ok ? d : Promise.reject(d.error || r.status); }); })
+        .then(function (d) {
+          box.remove();
+          ta.value = '';
+          var details = form.closest('.fi-note');
+          var out = details.querySelector('.fi-note-recent');
+          var ul = out.querySelector('ul');
+          if (!ul) { out.textContent = ''; out.appendChild(el('p', { 'class': 'tdc-hint' }, 'Latest in Open Dental:')); ul = el('ul', { 'class': 'fi-note-list' }); out.appendChild(ul); }
+          ul.insertBefore(noteItem(d.at, 'Phone', d.text), ul.firstChild);
+          var sum = details.querySelector('summary');
+          var n = (Number((sum.textContent.match(/(\d+)\s*$/) || [])[1]) || 0) + 1;
+          sum.textContent = 'Call notes · ' + n;
+          toast('Note added to Open Dental');
+        })
+        .catch(function (err) {
+          yes.disabled = false; yes.textContent = 'Confirm';
+          toast(err === 'not_allowed' ? 'Call notes aren’t switched on in the gateway yet. Nothing was saved.' : 'The note wasn’t saved. Try again.');
+        });
+    });
+  });
+
   // ---- Phones: close the filter panel once there are results, so the list shows first.
   var filters = document.getElementById('fi-filters');
   if (filters && filters.getAttribute('data-has') && window.matchMedia('(max-width: 640px)').matches && document.querySelector('[data-row]')) {

@@ -80,9 +80,10 @@ function fakeRows(name, params) {
 }
 
 /** A pretend gateway. opendental: what /health reports ("demo" | "real" | "not-set"). */
-function startFakeGateway({ opendental = 'demo', finderPatients = null, newReports = true, limitHit = [] } = {}) {
+function startFakeGateway({ opendental = 'demo', finderPatients = null, commlogs = true, newReports = true, limitHit = [] } = {}) {
   fakeRows.newReports = newReports;
   const calls = [];
+  const notes = [];
   const server = http.createServer((req, res) => {
     let body = '';
     req.on('data', (c) => { body += c; });
@@ -94,6 +95,16 @@ function startFakeGateway({ opendental = 'demo', finderPatients = null, newRepor
       calls.push(url.pathname);
       if (url.pathname === '/v1/od/providers') return send(200, [{ ProvNum: 1, Abbr: 'DOC1', FName: 'Pat', LName: 'Pretend', IsHidden: 0 }]);
       if (url.pathname === '/v1/od/carriers') return send(200, [{ CarrierNum: 7, CarrierName: 'Pretend Mutual' }]);
+      if (url.pathname === '/v1/od/commlogs') {
+        if (!commlogs) return send(403, { error: { message: 'Not allowed for this key' } });
+        if (req.method === 'POST') {
+          const b = JSON.parse(body || '{}');
+          const c = { CommlogNum: 500 + notes.length, CommDateTime: '2026-11-16 10:00:00', ...b };
+          notes.push(c);
+          return send(201, c);
+        }
+        return send(200, notes.filter((c) => String(c.PatNum) === url.searchParams.get('PatNum')));
+      }
       const pm = url.pathname.match(/^\/v1\/od\/patients\/(\d+)$/);
       if (pm) return PEOPLE[pm[1]] ? send(200, { PatNum: Number(pm[1]), ...PEOPLE[pm[1]], WirelessPhone: '(000) 555-0199', HmPhone: '', WkPhone: '', Birthdate: '1980-01-01', Email: 'x@example.invalid', Address: '1 Nowhere St' }) : send(404, { error: { message: 'not found' } });
       const m = url.pathname.match(/^\/v1\/reports\/([a-z0-9_]+)$/);
@@ -107,6 +118,7 @@ function startFakeGateway({ opendental = 'demo', finderPatients = null, newRepor
   });
   server.opendental = opendental;
   server.calls = calls;
+  server.notes = notes;
   return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server)));
 }
 

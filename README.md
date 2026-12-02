@@ -14,10 +14,11 @@ Part of the TDC Office suite (Dental Office Suite). The Treatment Finder helps t
 - **Results table** you can sort: patient, planned $, benefits left, last visit, next appointment. Tap a row (or its **Phone** button) to see that patient's phone number. Numbers are never shown in the list itself.
 - **Saved searches**: keep a set of filters under a name (for example "Crowns $500+, not booked") and open it again any day. It always finds who matches **today**, so the list stays up to date by itself. They show as buttons above the filters and on the Saved searches page, with how many patients match now.
 - **Call lists**: keep today's patients from a search, then mark each one **Called**, **Scheduled** or **Declined**. Everyone sees the same lists.
+- **Call notes** on a call list: tap **Call notes** under a patient to see their latest notes from Open Dental, type a note (or tap a quick phrase like "Left voicemail"), tap **Add to Open Dental**, check it, then **Confirm**. It's saved in the patient's commlog as "Treatment Finder call (by <your login>): …", and read back to make sure it's there.
 - **Export CSV** of a search or a call list (owner, admin and front desk only). The CSV has no phone numbers.
 - Dashboard tile **Unscheduled treatment**: the $ total and how many patients.
 
-It only **reads** Open Dental, through the office's Open Dental gateway. It never changes a chart.
+It **reads** Open Dental through the office's Open Dental gateway. The one thing it adds is **call notes**: on a call list, a note you confirm goes into the patient's communication log (commlog) in Open Dental as a phone call. It never edits or deletes anything there.
 
 Who can open it: owner, admin, doctor, hygienist, front desk (not assistants).
 
@@ -63,7 +64,7 @@ With the demo running (steps above), logged in to the Dashboard as an owner:
 6. Pick **X-rays due → Bitewings or full mouth** and Find. Each patient left has a "BWX due" or "FMX due" chip.
 7. Clear the filters, type **Age from** 18 **to** 40 and tick **No future appointment**, then Find. Each patient shows an "age" chip in that range, and **Next appt** shows "None". Tick off No future appointment and Find again: patients with a booking show its date.
 8. Type a name like "Crowns, not booked" in the box under the filters and tap **Save search**. The banner now shows that name and a **Saved:** button for it appears above the filters. Open **Saved searches**: it's there with its filters in words and how many patients match now. Tap **Open** and you get the same search with today's patients.
-9. Back on a search, tap **Save as call list**. You land on the list. Mark one patient **Called** and another **Scheduled**: the stripe on the left changes colour and a message says "saved". Tap the **Called** tile at the top to see just those.
+9. Back on a search, tap **Save as call list**. You land on the list. Tap **Call notes** under the first patient, tap **Left voicemail**, then **Add to Open Dental** and **Confirm**: "Note added to Open Dental" shows, and the note appears under "Latest in Open Dental". (Needs opendental-claude with the Finder allowed to add commlogs.) Mark one patient **Called** and another **Scheduled**: the stripe on the left changes colour and a message says "saved". Tap the **Called** tile at the top to see just those.
 10. Tap **Export CSV**. A spreadsheet downloads with names, amounts and statuses, and no phone numbers.
 11. Go to **Call lists**: your list shows "2/… done". Open it and tap **Delete list**.
 12. Log in as a staff member with only the **assistant** role: the Treatment Finder says "Not allowed". As **doctor**, there's no Export CSV button.
@@ -83,6 +84,7 @@ Everything is set in the Dashboard. On a test PC, `.env` holds (see `.env.exampl
 
 - Open Dental answers stay in memory for up to a minute, never on disk. Phone numbers aren't kept at all.
 - `data/searches.json` (on the server: `/config/data`): each saved search's name, who saved it and when, and its filters. No patients at all.
+- Call notes are **not** kept here: they're in Open Dental. The list only remembers that a note was added, by whom and when.
 - `data/lists.json`: each call list's name, who made it and when, the filters, and per patient only the patient number and call status. No names, phones or treatment.
 - Logs: one line per request (time, user, page, result). No patient names, numbers or phone numbers.
 

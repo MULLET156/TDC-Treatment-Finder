@@ -25,7 +25,7 @@ test('health needs no signature; everything else does', () => withModule(async (
 test('manifest and tile', () => withModule(async ({ port }) => {
   const m = await call(port, 'GET', '/manifest.json', { user: 'dashboard', roles: 'system' });
   assert.equal(m.json.id, 'finder');
-  assert.equal(m.json.opendental, 'read');
+  assert.equal(m.json.opendental, 'write', 'adds call notes as commlogs (#248)');
   assert.ok(!m.json.roles.includes('assistant'));
   const t = await call(port, 'GET', '/tiles/unscheduled', { roles: 'doctor' });
   assert.equal(t.status, 200);
@@ -165,4 +165,53 @@ test('saved searches: save, run again any day (fresh results), shown by name, de
   assert.equal((await call(port, 'POST', `/searches/${id}/delete`, { user: 'boss', roles: 'owner' })).headers.location, '/searches?search_deleted=1');
   assert.match((await call(port, 'GET', '/searches')).text, /No saved searches yet/);
   assert.equal((await call(port, 'POST', '/searches', { form: { q: '' } })).headers.location, '/?error=empty');
+}));
+
+test('call notes: confirm first, then a commlog in Open Dental; only a marker kept here', () => withModule(async ({ port, listsDir, logs }, gateway) => {
+  const save = await call(port, 'POST', '/lists', { form: { q: 'planned=1', name: 'Notes test' } });
+  const id = save.headers.location.match(/\/lists\/([0-9a-f]{12})/)[1];
+  const page = await call(port, 'GET', `/lists/${id}`);
+  assert.match(page.text, /class="fi-note"/);
+
+  // Without Confirm: a confirm page, nothing written.
+  const ask = await call(port, 'POST', `/lists/${id}/note`, { form: { patient: '9001', note: 'Left voicemail' } });
+  assert.equal(ask.status, 200);
+  assert.match(ask.text, /Add this note to Open Dental\?/);
+  assert.match(ask.text, /Left voicemail/);
+  assert.equal(gateway.notes.length, 0);
+
+  // Confirmed: one commlog, phone, sent, who wrote it; read back by the core tool.
+  const ok = await call(port, 'POST', `/lists/${id}/note`, { form: { patient: '9001', note: 'Left voicemail\u0007', confirm: '1' }, headers: { accept: 'application/json' } });
+  assert.equal(ok.status, 200, ok.text);
+  assert.equal(gateway.notes.length, 1);
+  assert.deepEqual({ PatNum: gateway.notes[0].PatNum, Mode_: gateway.notes[0].Mode_, SentOrReceived: gateway.notes[0].SentOrReceived, Note: gateway.notes[0].Note },
+    { PatNum: 9001, Mode_: 'Phone', SentOrReceived: 'Sent', Note: 'Treatment Finder call (by jtester): Left voicemail' });
+
+  const recent = await call(port, 'GET', '/commlogs?patient=9001', { headers: { accept: 'application/json' } });
+  assert.equal(recent.json.notes[0].note, 'Treatment Finder call (by jtester): Left voicemail');
+
+  const onDisk = fs.readFileSync(path.join(listsDir, 'lists.json'), 'utf8');
+  assert.doesNotMatch(onDisk, /voicemail/i, 'no note text on disk');
+  assert.match(onDisk, /"commlogNum": 500/);
+  assert.doesNotMatch(logs.join('\n'), /voicemail|9001/i, 'no note text or PatNum in the logs');
+
+  // Patients not on the list, and empty notes, are refused.
+  assert.equal((await call(port, 'POST', `/lists/${id}/note`, { form: { patient: '9003', note: 'x', confirm: '1' }, headers: { accept: 'application/json' } })).status, 404);
+  assert.equal((await call(port, 'POST', `/lists/${id}/note`, { form: { patient: '9001', note: '   ', confirm: '1' }, headers: { accept: 'application/json' } })).status, 400);
+  assert.equal(gateway.notes.length, 1);
+  assert.match((await call(port, 'GET', `/lists/${id}`)).text, /Call notes <span class="tdc-mono">· 1<\/span>/);
+}));
+
+test('call notes before the gateway allows commlogs: a clear message, nothing saved', () => withModule(async ({ port }) => {
+  const save = await call(port, 'POST', '/lists', { form: { q: 'planned=1', name: 'x' } });
+  const id = save.headers.location.match(/\/lists\/([0-9a-f]{12})/)[1];
+  const r = await call(port, 'POST', `/lists/${id}/note`, { form: { patient: '9001', note: 'No answer', confirm: '1' } });
+  assert.equal(r.status, 303);
+  assert.match(r.headers.location, /note_error=not_allowed/);
+  assert.match((await call(port, 'GET', r.headers.location)).text, /aren’t switched on yet/);
+  assert.equal((await call(port, 'GET', '/commlogs?patient=9001')).json.notAllowed, true);
+}, { gateway: { commlogs: false } }));
+
+test('call notes: assistants cannot add them', () => withModule(async ({ port }) => {
+  assert.equal((await call(port, 'POST', '/lists/0123456789ab/note', { roles: 'assistant', form: { patient: '9001', note: 'x', confirm: '1' } })).status, 403);
 }));
