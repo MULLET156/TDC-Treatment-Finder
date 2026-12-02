@@ -80,6 +80,42 @@
       .catch(function () { toast('Could not save. Try again.'); });
   });
 
+  // ---- Searching… (#13): say it's working the moment a search starts, and stop double searches.
+  function searching() {
+    var box = document.getElementById('fi-results');
+    if (!box || document.getElementById('fi-searching')) return;
+    var c = el('div', { id: 'fi-searching', 'class': 'tdc-callout', 'data-status': 'info', role: 'status', 'aria-live': 'polite' });
+    var d = el('div');
+    d.appendChild(el('strong', {}, 'Searching Open Dental…'));
+    d.appendChild(document.createTextNode(' This can take up to a minute.'));
+    c.appendChild(d);
+    box.insertBefore(c, box.firstChild);
+    box.setAttribute('aria-busy', 'true');
+    c.scrollIntoView({ block: 'nearest' });
+  }
+  document.addEventListener('submit', function (e) {
+    var form = e.target;
+    if (form.getAttribute('role') !== 'search') return;
+    var btn = form.querySelector('button[type=submit]');
+    if (btn && btn.disabled) { e.preventDefault(); return; }
+    if (btn) { btn.disabled = true; btn.textContent = 'Searching…'; }
+    searching();
+  });
+  document.addEventListener('click', function (e) {
+    var a = e.target.closest && e.target.closest('.tdc-stats[data-counts] a, .fi-saved a, .fi-table th a, .fi-pager a');
+    if (!a || e.ctrlKey || e.metaKey || e.shiftKey || e.button) return;
+    if (a.getAttribute('data-busy')) { e.preventDefault(); return; }
+    a.setAttribute('data-busy', '1');
+    searching();
+  });
+  // Back/forward from the browser's cache: forget the busy state.
+  window.addEventListener('pageshow', function (e) {
+    if (!e.persisted) return;
+    var s = document.getElementById('fi-searching'); if (s) s.remove();
+    document.querySelectorAll('[data-busy]').forEach(function (a) { a.removeAttribute('data-busy'); });
+    document.querySelectorAll('form[role=search] button[type=submit]').forEach(function (b) { b.disabled = false; b.textContent = 'Find patients'; });
+  });
+
   // ---- Quick-pick counts: loaded after the page so it shows at once (#9).
   var stats = document.querySelector('[data-counts]');
   if (stats && window.fetch) {

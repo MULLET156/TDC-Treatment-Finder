@@ -84,3 +84,6 @@ td .tdc-benefits-compact .tdc-benefits-bar { width: 100%; min-width: 90px; }
 .fi-confirm { margin-top: 6px; }
 @media (pointer: coarse) { .fi-quick .tdc-btn, .fi-note > summary { min-height: 44px; } }
 @media print { .fi-note { display: none !important; } }
+.fi-pager { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: flex-end; margin: 12px 0 0; }
+.fi-pager .tdc-muted { margin-right: auto; font-size: 14px; }
+#fi-searching { margin: 0 0 12px; }

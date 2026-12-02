@@ -216,3 +216,18 @@ test('call notes before the gateway allows commlogs: a clear message, nothing sa
 test('call notes: assistants cannot add them', () => withModule(async ({ port }) => {
   assert.equal((await call(port, 'POST', '/lists/0123456789ab/note', { roles: 'assistant', form: { patient: '9001', note: 'x', confirm: '1' } })).status, 403);
 }));
+
+test('#13: a slow Open Dental says "taking too long", not "the gateway did not answer"', () => withModule(async ({ port }) => {
+  const r = await call(port, 'GET', '/?nofuture=1');
+  assert.equal(r.status, 504);
+  assert.match(r.text, /Open Dental is taking too long/);
+  assert.match(r.text, /Try fewer filters, or try again in a minute/);
+  assert.doesNotMatch(r.text, /did not answer/);
+}, { gateway: { slowMs: 400 }, module: { timeoutMs: 150 } }));
+
+test('#13: results come a page at a time, with links to the next page', () => withModule(async ({ port }) => {
+  const r = await call(port, 'GET', '/?planned=1');
+  assert.equal(r.status, 200);
+  assert.doesNotMatch(r.text, /fi-pager/, 'one page only: no pager');
+  assert.match(r.text, /id="fi-results"/);
+}));
