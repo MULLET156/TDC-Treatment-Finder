@@ -48,6 +48,7 @@ const settings = createModuleSettings({
     if (!data) return;
     // Never log the values: only what changed.
     if (data.setGatewayKey(v.gatewayKey)) {
+      if (app && app.clearCache) app.clearCache(); // a new key can see more: don't keep the old tile
       log({ time: new Date().toISOString(), event: 'settings_changed', gateway_key: v.gatewayKey ? 'set' : 'none' });
       if (v.gatewayKey) data.checkNow().then((g) => g.ok && log({ time: new Date().toISOString(), event: 'opendental_ok', opendental: g.gateway.opendental, gateway_version: g.gateway.version }));
     } else log({ time: new Date().toISOString(), event: 'settings_changed' });
