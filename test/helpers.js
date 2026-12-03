@@ -39,6 +39,7 @@ function fakeRows(name, params) {
         { ...who(9002), ProcNum: 4, ProcCode: 'D7210', Fee: 400, DateTP: '2025-06-01', Priority: '' },
       ];
       if (params.codes) rows = rows.filter((r) => params.codes.includes(r.ProcCode));
+      if (params.code_prefixes) rows = rows.filter((r) => params.code_prefixes.some((x) => r.ProcCode.startsWith(x)));
       return only(rows, params);
     }
     case 'no_future_appointment':
