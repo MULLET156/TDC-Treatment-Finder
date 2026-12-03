@@ -181,3 +181,16 @@ test('#13: a search runs its reports once; re-sorting and paging reuse it for 60
     assert.deepEqual(byBen.rows.map((r) => r.patNum), [9001], '$1,200 left beats no insurance');
   } finally { await close(gw); }
 });
+
+test('a report the key cannot use is logged once by name (no parameters, no patient data)', async () => {
+  const gw = await startFakeGateway({ newReports: false });
+  try {
+    const lines = [];
+    const data = createData({ gatewayUrl: `http://127.0.0.1:${gw.address().port}`, gatewayKey: KEY, demoOnly: true, log: (o) => lines.push(o) });
+    await F.unscheduledSummary(data);
+    await F.unscheduledSummary(data);
+    const miss = lines.filter((l) => l.event === 'report_unavailable');
+    assert.deepEqual(miss.map((l) => l.report).sort(), ['unscheduled_by_patient', 'unscheduled_totals']);
+    assert.equal(miss[0].status, 404);
+  } finally { await close(gw); }
+});
