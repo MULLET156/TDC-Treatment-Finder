@@ -231,3 +231,15 @@ test('#13: results come a page at a time, with links to the next page', () => wi
   assert.doesNotMatch(r.text, /fi-pager/, 'one page only: no pager');
   assert.match(r.text, /id="fi-results"/);
 }));
+
+test('#15: the tile answers from its last good answer at once, top patients follow', () => withModule(async ({ port }) => {
+  const first = await call(port, 'GET', '/tiles/unscheduled');
+  assert.match(first.json.value, /\$2,140 · 2 patients/);
+  await new Promise((r) => setTimeout(r, 50));
+  const t0 = Date.now();
+  const again = await call(port, 'GET', '/tiles/unscheduled');
+  assert.ok(Date.now() - t0 < 200, 'served from memory');
+  assert.equal(again.json.value, first.json.value);
+  assert.equal(again.json.items[0].text, 'Testerson, Alex — $1,500');
+  assert.equal(again.json.at, undefined, 'internal time not sent');
+}));
