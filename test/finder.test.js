@@ -194,3 +194,68 @@ test('a report the key cannot use is logged once by name (no parameters, no pati
     assert.equal(miss[0].status, 404);
   } finally { await close(gw); }
 });
+
+// ---- Real-data speed (opendental-claude #87): request limit, background counts, timing log.
+
+function stubClient(rowsFor = () => [], delayMs = 20) {
+  const seen = { live: 0, max: 0, maxBackgroundAlone: 0, calls: [] };
+  return {
+    seen,
+    client: {
+      async runReport(name, input) {
+        seen.calls.push({ name, input });
+        seen.live++; seen.max = Math.max(seen.max, seen.live);
+        await new Promise((ok) => setTimeout(ok, delayMs));
+        seen.live--;
+        return { rows: rowsFor(name, input), truncated: false };
+      },
+    },
+  };
+}
+
+test('#87: the Finder runs at most 2 reports at once, and background work never jumps ahead of a search', async () => {
+  const { seen, client } = stubClient();
+  const data = createData({ client, demoOnly: true });
+  const order = [];
+  const bg = [1, 2, 3].map((i) => data.report('recall_overdue', { limit: i }, { background: true }).then(() => order.push(`bg${i}`)));
+  const fg = [1, 2, 3, 4].map((i) => data.report('finder_patients', { limit: i }).then(() => order.push(`fg${i}`)));
+  await Promise.all([...bg, ...fg]);
+  assert.equal(seen.max, 2);
+  // bg1 had already started; every search finishes before the remaining background reports.
+  assert.ok(order.indexOf('fg4') < order.indexOf('bg3'), order.join(','));
+});
+
+test('#87: each report run is logged with its name, time and row count only', async () => {
+  const lines = [];
+  const { client } = stubClient(() => [{ PatNum: 9001 }, { PatNum: 9002 }]);
+  const data = createData({ client, demoOnly: true, log: (x) => lines.push(x) });
+  await data.report('finder_patients', { patients: [9001, 9002], limit: 5000 });
+  await data.report('finder_patients', { patients: [9001, 9002], limit: 5000 }); // cached: not run again
+  const runs = lines.filter((l) => l.event === 'report');
+  assert.equal(runs.length, 1);
+  assert.deepEqual(Object.keys(runs[0]).sort(), ['event', 'ms', 'report', 'rows', 'time', 'truncated']);
+  assert.equal(runs[0].rows, 2);
+  assert.ok(!JSON.stringify(lines).includes('9001'), 'no PatNums in the log');
+});
+
+test('#87: with other filters, insurance is read for the patients they found, not the whole office', async () => {
+  const { seen, client } = stubClient((name, input) => {
+    if (name === 'unscheduled_by_patient') return [{ PatNum: 9001, Total: 900, Codes: ['D2740'] }, { PatNum: 9002, Total: 400, Codes: ['D7140'] }];
+    if (name === 'insurance_remaining') return (input.patients || [9001, 9002, 9003]).map((n) => ({ PatNum: n, AnnualMax: 1500, Remaining: 800 }));
+    return [];
+  });
+  const data = createData({ client, demoOnly: true });
+  await F.collect(data, q('planned=1&benefits_min=500'), { today: TODAY, settings });
+  const ins = seen.calls.filter((c) => c.name === 'insurance_remaining');
+  assert.equal(ins.length, 1);
+  assert.deepEqual(ins[0].input.patients, [9001, 9002]);
+  assert.equal(ins[0].input.min_remaining, 500);
+});
+
+test('#87: quick-pick counts can leave out a count that was slow, without asking Open Dental for it', async () => {
+  const { seen, client } = stubClient();
+  const data = createData({ client, demoOnly: true });
+  const c = await F.presetCounts(data, { background: true, skip: new Set(['benefits']) });
+  assert.equal(c.benefits, null);
+  assert.equal(seen.calls.some((x) => x.name === 'insurance_remaining'), false);
+});
