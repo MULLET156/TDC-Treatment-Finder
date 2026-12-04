@@ -259,3 +259,13 @@ test('#87: quick-pick counts can leave out a count that was slow, without asking
   assert.equal(c.benefits, null);
   assert.equal(seen.calls.some((x) => x.name === 'insurance_remaining'), false);
 });
+
+test('#87: quick-pick counts come from finder_counts when the gateway has it (no whole-office lists)', async () => {
+  const gw = await startFakeGateway({ finderCounts: true });
+  try {
+    const data = createData({ gatewayUrl: `http://127.0.0.1:${gw.address().port}`, gatewayKey: KEY, demoOnly: true });
+    const c = await F.presetCounts(data, { background: true });
+    assert.deepEqual(c, { planned: 2, nofuture: 3, recall: 2, benefits: 4 });
+    for (const r of ['no_future_appointment', 'recall_overdue', 'insurance_remaining']) assert.equal(gw.calls.includes(r), false, r);
+  } finally { await close(gw); }
+});

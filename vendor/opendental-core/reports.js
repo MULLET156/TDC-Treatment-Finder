@@ -317,6 +317,55 @@ function nextOpenings(rows, p) {
   return out.filter((x) => (seen[x.Kind] = (seen[x.Kind] || 0) + 1) <= n);
 }
 
+/*
+ * Benefit lookups (#87). A benefit belongs to a plan (PlanNum) or overrides it for one patient
+ * (PatPlanNum); the patient's own wins, then the lowest BenefitNum. benefit.PatPlanNum has no
+ * index in Open Dental, so "PlanNum = … OR PatPlanNum = …" per patient read the whole table
+ * each time (about 50 s for TDC's 2,567 primary plans). Instead: the overrides once, grouped
+ * (benefitOverrides, joined on pp.PatPlanNum), then the plan's own benefit by its index.
+ */
+const benefitOverrides = (value, where, alias) =>
+  `LEFT JOIN (SELECT b.PatPlanNum, SUBSTRING_INDEX(GROUP_CONCAT(${value} ORDER BY b.BenefitNum SEPARATOR '~'), '~', 1) AS V
+    FROM benefit b WHERE b.PatPlanNum > 0 AND ${where} GROUP BY b.PatPlanNum) ${alias} ON ${alias}.PatPlanNum = pp.PatPlanNum`;
+const benefitPick = (value, where, alias) =>
+  `COALESCE(${alias}.V, (SELECT ${value} FROM benefit b WHERE b.PlanNum = ip.PlanNum AND ${where} ORDER BY b.PatPlanNum DESC, b.BenefitNum LIMIT 1))`;
+const ANNUAL_MAX_WHERE = "b.BenefitType = 5 AND b.CovCatNum = 0 AND b.CodeNum = 0 AND b.MonetaryAmt > 0 AND b.QuantityQualifier = 0 AND b.TimePeriod IN (1, 2) AND b.CoverageLevel <> 2";
+const FREQ_VALUE = "CONCAT_WS('|', b.Quantity, b.QuantityQualifier, b.TimePeriod)";
+
+/** insurance_remaining without its order and limit (also counted by finder_counts). */
+const insuranceRemainingBase = (p) => `SELECT t.PatNum, t.LName, t.FName, t.Carrier, t.GroupName, t.BenefitYearStart, t.AnnualMax,
+  (SELECT ROUND(IFNULL(SUM(CASE WHEN cp.Status = 0 THEN cp.InsPayEst ELSE cp.InsPayAmt END), 0), 2) FROM claimproc cp
+    WHERE cp.PatNum = t.PatNum AND cp.InsSubNum = t.InsSubNum AND cp.Status IN (0, 1, 3, 4, 9)
+      AND cp.ProcDate >= t.BenefitYearStart AND cp.ProcDate < DATE_ADD(t.BenefitYearStart, INTERVAL 1 YEAR)) AS Used,
+  t.LastVerified, t.AsOf
+FROM (SELECT pp.PatNum, p.LName, p.FName, pp.InsSubNum, ca.CarrierName AS Carrier, ip.GroupName,
+    CASE WHEN ip.MonthRenew IN (0, 1) THEN MAKEDATE(YEAR(CURDATE()), 1)
+         WHEN ip.MonthRenew <= MONTH(CURDATE()) THEN STR_TO_DATE(CONCAT(YEAR(CURDATE()), '-', ip.MonthRenew, '-01'), '%Y-%m-%d')
+         ELSE STR_TO_DATE(CONCAT(YEAR(CURDATE()) - 1, '-', ip.MonthRenew, '-01'), '%Y-%m-%d') END AS BenefitYearStart,
+    ${benefitPick("b.MonetaryAmt", ANNUAL_MAX_WHERE, "bo")} AS AnnualMax,
+    NULLIF(GREATEST(
+      IFNULL((SELECT DATE(MAX(iv.DateLastVerified)) FROM insverify iv WHERE iv.FKey = pp.PatPlanNum AND iv.VerifyType = 2), '0001-01-01'),
+      IFNULL((SELECT DATE(MAX(iv.DateLastVerified)) FROM insverify iv WHERE iv.FKey = ip.PlanNum AND iv.VerifyType = 1), '0001-01-01')), '0001-01-01') AS LastVerified,
+    CURDATE() AS AsOf
+  FROM patplan pp
+  JOIN patient p ON p.PatNum = pp.PatNum
+  JOIN inssub isub ON isub.InsSubNum = pp.InsSubNum
+  JOIN insplan ip ON ip.PlanNum = isub.PlanNum
+  JOIN carrier ca ON ca.CarrierNum = ip.CarrierNum
+  ${benefitOverrides("b.MonetaryAmt", ANNUAL_MAX_WHERE, "bo")}
+  WHERE pp.Ordinal = 1 AND p.PatStatus = 0${and(p.patients && `pp.PatNum IN (${p.patients})`)}${and(p.carrier && `ip.CarrierNum = ${p.carrier}`)}) t`;
+
+/** Time-clock seconds per day per employee (staff_hours, staff_hours_by_employee): D, Emp, Secs. */
+const clockTime = (p) => `SELECT DATE(ce.TimeDisplayed1) AS D, ce.EmployeeNum AS Emp,
+    TIMESTAMPDIFF(SECOND, ce.TimeDisplayed1, ce.TimeDisplayed2) + TIME_TO_SEC(IF(ce.AdjustIsOverridden, ce.Adjust, ce.AdjustAuto)) AS Secs
+  FROM clockevent ce
+  WHERE ce.ClockStatus IN (0, 1) AND ce.TimeDisplayed2 > ce.TimeDisplayed1
+    AND ce.TimeDisplayed1 >= ${p.from} AND ce.TimeDisplayed1 < DATE_ADD(${p.to}, INTERVAL 1 DAY)
+  UNION ALL
+  SELECT DATE(ta.TimeEntry), ta.EmployeeNum, TIME_TO_SEC(ta.RegHours) + TIME_TO_SEC(ta.OTimeHours)
+  FROM timeadjust ta
+  WHERE ta.TimeEntry >= ${p.from} AND ta.TimeEntry < DATE_ADD(${p.to}, INTERVAL 1 DAY)`;
+
 /** One provider's goal row (daysheet_goals, goals_by_day): hourly goal x scheduled hours. */
 function goalRow(r) {
   const hourly = round2(Number(r.HourlyGoal || 0));
@@ -529,6 +578,25 @@ JOIN patient p ON p.PatNum = r.PatNum
 WHERE r.DateDue < CURDATE() AND r.DateDue > '0001-01-01' AND r.DateScheduled = '0001-01-01'
   AND r.IsDisabled = 0 AND p.PatStatus = 0
 ORDER BY r.DateDue LIMIT ${Math.min(Math.max(Number(p.limit), 1), 5000)}`,
+  },
+
+  // Issue #87: the Treatment Finder's quick-pick counts in one row, so a page load never pages
+  // through thousands of rows just to count them. Same rules as the lists they open.
+  finder_counts: {
+    category: "patients",
+    description:
+      "Counts for the Treatment Finder's quick picks, one row: NoFuture (active patients seen before, with no scheduled appointment from today on; as no_future_appointment), RecallOverdue (active patients with a recall past due and not scheduled; as recall_overdue), BenefitsLeft (active patients whose primary plan has an annual maximum with some left this benefit year; as insurance_remaining). Counts only.",
+    params: {},
+    columns: ["NoFuture", "RecallOverdue", "BenefitsLeft", "AsOf"],
+    sql: () => `SELECT
+  (SELECT COUNT(*) FROM patient p WHERE p.PatStatus = 0
+    AND NOT EXISTS (SELECT 1 FROM appointment a WHERE a.PatNum = p.PatNum AND a.AptStatus = 1 AND a.AptDateTime >= CURDATE())
+    AND EXISTS (SELECT 1 FROM appointment a WHERE a.PatNum = p.PatNum AND a.AptStatus = 2)) AS NoFuture,
+  (SELECT COUNT(DISTINCT r.PatNum) FROM recall r JOIN patient p ON p.PatNum = r.PatNum
+    WHERE r.DateDue < CURDATE() AND r.DateDue > '0001-01-01' AND r.DateScheduled = '0001-01-01' AND r.IsDisabled = 0 AND p.PatStatus = 0) AS RecallOverdue,
+  (SELECT COUNT(*) FROM (${insuranceRemainingBase({})}) q WHERE q.AnnualMax IS NOT NULL AND q.AnnualMax - q.Used > 0) AS BenefitsLeft,
+  CURDATE() AS AsOf`,
+    post: (rows) => rows.map((r) => ({ NoFuture: Number(r.NoFuture || 0), RecallOverdue: Number(r.RecallOverdue || 0), BenefitsLeft: Number(r.BenefitsLeft || 0), AsOf: dateOnly(r.AsOf) })),
   },
 
   // Issue #80 (Practice Numbers, Hygiene page): counts only, no names.
@@ -887,22 +955,22 @@ ORDER BY LastVisit DESC, p.PatNum LIMIT ${cap(p.limit)}`,
       const blocks = Object.entries(XRAY_CATEGORIES).map(([cat, codes]) => {
         const list = codes.map((c) => `'${c}'`).join(",");
         const inGroup = codes.map((c) => `LOCATE('${c}', cg.ProcCodes) > 0`).join(" OR ");
+        const freqWhere = `b.BenefitType = 5 AND b.QuantityQualifier IN (1, 4, 5)
+      AND (b.CodeNum IN (SELECT pc2.CodeNum FROM procedurecode pc2 WHERE pc2.ProcCode IN (${list}))
+        OR b.CodeGroupNum IN (SELECT cg.CodeGroupNum FROM codegroup cg WHERE ${inGroup}))`;
         return `SELECT ps.PatNum, p.LName, p.FName, '${cat}' AS Category,
   (SELECT GROUP_CONCAT(DISTINCT DATE(pl.ProcDate) ORDER BY pl.ProcDate DESC SEPARATOR ',') FROM procedurelog pl JOIN procedurecode pc ON pc.CodeNum = pl.CodeNum
     WHERE pl.PatNum = ps.PatNum AND pl.ProcStatus IN (2, 3, 4) AND pc.ProcCode IN (${list}) AND pl.ProcDate >= DATE_SUB(CURDATE(), INTERVAL 10 YEAR)) AS Dates,
   ca.CarrierName AS Carrier, ip.MonthRenew,
-  (SELECT CONCAT_WS('|', b.Quantity, b.QuantityQualifier, b.TimePeriod) FROM benefit b
-    WHERE b.BenefitType = 5 AND (b.PlanNum = ip.PlanNum OR b.PatPlanNum = pp.PatPlanNum) AND b.QuantityQualifier IN (1, 4, 5)
-      AND (b.CodeNum IN (SELECT pc2.CodeNum FROM procedurecode pc2 WHERE pc2.ProcCode IN (${list}))
-        OR b.CodeGroupNum IN (SELECT cg.CodeGroupNum FROM codegroup cg WHERE ${inGroup}))
-    ORDER BY b.PatPlanNum DESC, b.BenefitNum LIMIT 1) AS Frequency,
+  ${benefitPick(FREQ_VALUE, freqWhere, "bf")} AS Frequency,
   CURDATE() AS AsOf
 FROM ${who} ps
 JOIN patient p ON p.PatNum = ps.PatNum
 LEFT JOIN patplan pp ON pp.PatNum = ps.PatNum AND pp.Ordinal = 1
 LEFT JOIN inssub isub ON isub.InsSubNum = pp.InsSubNum
 LEFT JOIN insplan ip ON ip.PlanNum = isub.PlanNum
-LEFT JOIN carrier ca ON ca.CarrierNum = ip.CarrierNum`;
+LEFT JOIN carrier ca ON ca.CarrierNum = ip.CarrierNum
+${benefitOverrides(FREQ_VALUE, freqWhere, "bf")}`;
       });
       return `SELECT * FROM (\n${blocks.join("\nUNION ALL\n")}\n) x ORDER BY x.LName, x.FName, x.PatNum, FIELD(x.Category, ${Object.keys(XRAY_CATEGORIES).map((c) => `'${c}'`).join(", ")}) LIMIT ${cap(p.limit)}`;
     },
@@ -1058,29 +1126,7 @@ FROM insplan ip WHERE ip.PlanNum IN (${p.plans}) ORDER BY ip.PlanNum`,
       "ESTIMATE of each patient's primary dental plan for the current benefit year: annual maximum, insurance used so far (paid plus pending estimates) and remaining. Based on what's recorded in Open Dental, not a live check with the insurer.",
     params: { patients: { type: "ids" }, carrier: { type: "id" }, min_remaining: { type: "money" }, limit: { type: "int", default: 2000 } },
     columns: ["PatNum", "LName", "FName", "Carrier", "BenefitYearStart", "AnnualMax", "Used", "Remaining", "IsEstimate", "LastVerified", "AsOf"],
-    sql: (p) => `SELECT t.PatNum, t.LName, t.FName, t.Carrier, t.GroupName, t.BenefitYearStart, t.AnnualMax,
-  (SELECT ROUND(IFNULL(SUM(CASE WHEN cp.Status = 0 THEN cp.InsPayEst ELSE cp.InsPayAmt END), 0), 2) FROM claimproc cp
-    WHERE cp.PatNum = t.PatNum AND cp.InsSubNum = t.InsSubNum AND cp.Status IN (0, 1, 3, 4, 9)
-      AND cp.ProcDate >= t.BenefitYearStart AND cp.ProcDate < DATE_ADD(t.BenefitYearStart, INTERVAL 1 YEAR)) AS Used,
-  t.LastVerified, t.AsOf
-FROM (SELECT pp.PatNum, p.LName, p.FName, pp.InsSubNum, ca.CarrierName AS Carrier, ip.GroupName,
-    CASE WHEN ip.MonthRenew IN (0, 1) THEN MAKEDATE(YEAR(CURDATE()), 1)
-         WHEN ip.MonthRenew <= MONTH(CURDATE()) THEN STR_TO_DATE(CONCAT(YEAR(CURDATE()), '-', ip.MonthRenew, '-01'), '%Y-%m-%d')
-         ELSE STR_TO_DATE(CONCAT(YEAR(CURDATE()) - 1, '-', ip.MonthRenew, '-01'), '%Y-%m-%d') END AS BenefitYearStart,
-    (SELECT b.MonetaryAmt FROM benefit b
-      WHERE b.BenefitType = 5 AND b.CovCatNum = 0 AND b.CodeNum = 0 AND b.MonetaryAmt > 0 AND b.QuantityQualifier = 0
-        AND b.TimePeriod IN (1, 2) AND b.CoverageLevel <> 2 AND (b.PlanNum = ip.PlanNum OR b.PatPlanNum = pp.PatPlanNum)
-      ORDER BY b.PatPlanNum DESC, b.BenefitNum LIMIT 1) AS AnnualMax,
-    NULLIF(GREATEST(
-      IFNULL((SELECT DATE(MAX(iv.DateLastVerified)) FROM insverify iv WHERE iv.FKey = pp.PatPlanNum AND iv.VerifyType = 2), '0001-01-01'),
-      IFNULL((SELECT DATE(MAX(iv.DateLastVerified)) FROM insverify iv WHERE iv.FKey = ip.PlanNum AND iv.VerifyType = 1), '0001-01-01')), '0001-01-01') AS LastVerified,
-    CURDATE() AS AsOf
-  FROM patplan pp
-  JOIN patient p ON p.PatNum = pp.PatNum
-  JOIN inssub isub ON isub.InsSubNum = pp.InsSubNum
-  JOIN insplan ip ON ip.PlanNum = isub.PlanNum
-  JOIN carrier ca ON ca.CarrierNum = ip.CarrierNum
-  WHERE pp.Ordinal = 1 AND p.PatStatus = 0${and(p.patients && `pp.PatNum IN (${p.patients})`)}${and(p.carrier && `ip.CarrierNum = ${p.carrier}`)}) t
+    sql: (p) => `${insuranceRemainingBase(p)}
 ORDER BY t.LName, t.FName, t.PatNum LIMIT ${cap(p.limit)}`,
     post(rows, p) {
       return rows
@@ -1200,15 +1246,7 @@ ORDER BY k.D, pv.IsSecondary, pv.ItemOrder, pv.ProvNum`,
     params: { from: { type: "date", required: true }, to: { type: "date", required: true } },
     columns: ["Date", "Hours", "Employees"],
     sql: (p) => `SELECT t.D AS Date, ROUND(SUM(t.Secs) / 3600, 2) AS Hours, COUNT(DISTINCT t.Emp) AS Employees
-FROM (SELECT DATE(ce.TimeDisplayed1) AS D, ce.EmployeeNum AS Emp,
-    TIMESTAMPDIFF(SECOND, ce.TimeDisplayed1, ce.TimeDisplayed2) + TIME_TO_SEC(IF(ce.AdjustIsOverridden, ce.Adjust, ce.AdjustAuto)) AS Secs
-  FROM clockevent ce
-  WHERE ce.ClockStatus IN (0, 1) AND ce.TimeDisplayed2 > ce.TimeDisplayed1
-    AND ce.TimeDisplayed1 >= ${p.from} AND ce.TimeDisplayed1 < DATE_ADD(${p.to}, INTERVAL 1 DAY)
-  UNION ALL
-  SELECT DATE(ta.TimeEntry), ta.EmployeeNum, TIME_TO_SEC(ta.RegHours) + TIME_TO_SEC(ta.OTimeHours)
-  FROM timeadjust ta
-  WHERE ta.TimeEntry >= ${p.from} AND ta.TimeEntry < DATE_ADD(${p.to}, INTERVAL 1 DAY)) t
+FROM (${clockTime(p)}) t
 GROUP BY t.D ORDER BY t.D`,
     post: (rows) => rows.map((r) => ({ Date: dateOnly(r.Date), Hours: round2(Number(r.Hours || 0)), Employees: Number(r.Employees || 0) })),
   },
@@ -1251,6 +1289,116 @@ LEFT JOIN operatory op ON so.ScheduleNum IS NULL AND op.ProvHygienist = sc.ProvN
 WHERE sc.SchedType = 1 AND sc.StopTime > sc.StartTime AND sc.SchedDate >= ${from} AND sc.SchedDate < ${to}`;
     },
     post: (rows, raw) => nextOpenings(rows, raw),
+  },
+
+  // Issue #82 (Practice Numbers, owner only): labour cost by job title. Staff, never patients;
+  // first names only, so the owner can tell who is who.
+  staff_hours_by_employee: {
+    category: "production",
+    description:
+      "Hours each employee worked from 'from' to 'to', from Open Dental's time clock (as staff_hours: home and lunch periods plus adjustments). EmployeeNum, FName (first name only), IsHidden, Hours. For the owner's labour-cost view; never shows patients.",
+    params: { from: { type: "date", required: true }, to: { type: "date", required: true } },
+    columns: ["EmployeeNum", "FName", "IsHidden", "Hours"],
+    sql: (p) => `SELECT e.EmployeeNum, e.FName, e.IsHidden, ROUND(SUM(t.Secs) / 3600, 2) AS Hours
+FROM (${clockTime(p)}) t
+JOIN employee e ON e.EmployeeNum = t.Emp
+GROUP BY e.EmployeeNum, e.FName, e.IsHidden
+ORDER BY Hours DESC, e.EmployeeNum`,
+    post: (rows) => rows.map((r) => ({ EmployeeNum: Number(r.EmployeeNum), FName: r.FName, IsHidden: truthy(r.IsHidden), Hours: round2(Number(r.Hours || 0)) })),
+  },
+
+  // Issue #82: of the treatment planned in a period, how much was done, is booked, or isn't.
+  case_acceptance: {
+    category: "production",
+    description:
+      "Treatment planned from 'from' to 'to' (by the date it was planned, DateTP), by provider: Planned (count and $), and of that: Completed, SameDay (completed the day it was planned, e.g. charted straight to complete), Scheduled (still planned, on a scheduled appointment), and Unscheduled, split as in plan_status into UnscheduledSchedule (planned before the patient's last visit, so presented) and UnscheduledDiscuss. Deleted plans aren't counted. Hygiene codes left out (hygiene_codes). Optional providers (ProvNums). Totals per provider only.",
+    params: {
+      from: { type: "date", required: true },
+      to: { type: "date", required: true },
+      providers: { type: "ids" },
+      hygiene_codes: { type: "codes", default: DEFAULT_HYGIENE_CODES },
+    },
+    columns: ["ProvNum", "Provider", "Planned", "PlannedAmount", "Completed", "CompletedAmount", "SameDay", "SameDayAmount", "Scheduled", "ScheduledAmount", "Unscheduled", "UnscheduledAmount", "UnscheduledSchedule", "UnscheduledDiscuss"],
+    sql: (p) => `SELECT x.ProvNum, pr.Abbr AS Provider, COUNT(*) AS Planned, ROUND(SUM(x.Fee), 2) AS PlannedAmount,
+  SUM(x.St = 'C') AS Completed, ROUND(SUM(IF(x.St = 'C', x.Fee, 0)), 2) AS CompletedAmount,
+  SUM(x.St = 'C' AND x.SameDay) AS SameDay, ROUND(SUM(IF(x.St = 'C' AND x.SameDay, x.Fee, 0)), 2) AS SameDayAmount,
+  SUM(x.St = 'S') AS Scheduled, ROUND(SUM(IF(x.St = 'S', x.Fee, 0)), 2) AS ScheduledAmount,
+  SUM(x.St = 'U') AS Unscheduled, ROUND(SUM(IF(x.St = 'U', x.Fee, 0)), 2) AS UnscheduledAmount,
+  SUM(x.St = 'U' AND x.Presented) AS UnscheduledSchedule, SUM(x.St = 'U' AND NOT x.Presented) AS UnscheduledDiscuss
+FROM (SELECT pl.ProvNum, ${PROD} AS Fee, (pl.ProcStatus = 2 AND pl.ProcDate = pl.DateTP) AS SameDay,
+    CASE WHEN pl.ProcStatus = 2 THEN 'C' WHEN a.AptNum IS NOT NULL THEN 'S' ELSE 'U' END AS St,
+    (lv.LastVisit IS NOT NULL AND pl.DateTP < lv.LastVisit) AS Presented
+  FROM procedurelog pl
+  JOIN procedurecode pc ON pc.CodeNum = pl.CodeNum
+  JOIN patient p ON p.PatNum = pl.PatNum AND p.PatStatus <> 4
+  LEFT JOIN appointment a ON pl.AptNum > 0 AND a.AptNum = pl.AptNum AND a.AptStatus = 1
+  LEFT JOIN (SELECT v.PatNum, MAX(v.ProcDate) AS LastVisit FROM procedurelog v
+    WHERE v.ProcStatus = 2 AND v.ProcDate < CURDATE()
+      AND v.PatNum IN (SELECT w.PatNum FROM procedurelog w WHERE w.DateTP BETWEEN ${p.from} AND ${p.to})
+    GROUP BY v.PatNum) lv ON lv.PatNum = pl.PatNum
+  WHERE pl.DateTP BETWEEN ${p.from} AND ${p.to} AND pl.ProcStatus IN (1, 2)
+    AND pc.ProcCode NOT IN (${p.hygiene_codes})${and(p.providers && `pl.ProvNum IN (${p.providers})`)}) x
+LEFT JOIN provider pr ON pr.ProvNum = x.ProvNum
+GROUP BY x.ProvNum, pr.Abbr
+ORDER BY PlannedAmount DESC`,
+    post: (rows) =>
+      rows.map((r) => {
+        const o = { ProvNum: Number(r.ProvNum), Provider: r.Provider };
+        for (const k of ["Planned", "Completed", "SameDay", "Scheduled", "Unscheduled", "UnscheduledSchedule", "UnscheduledDiscuss"]) o[k] = Number(r[k] || 0);
+        for (const k of ["PlannedAmount", "CompletedAmount", "SameDayAmount", "ScheduledAmount", "UnscheduledAmount"]) o[k] = round2(Number(r[k] || 0));
+        return Object.fromEntries(["ProvNum", "Provider", "Planned", "PlannedAmount", "Completed", "CompletedAmount", "SameDay", "SameDayAmount", "Scheduled", "ScheduledAmount", "Unscheduled", "UnscheduledAmount", "UnscheduledSchedule", "UnscheduledDiscuss"].map((k) => [k, o[k]]));
+      }),
+  },
+
+  // Issue #82: where new patients come from. Never a patient's or private person's name: a
+  // referral by a patient is "Patient referral"; a person who isn't a doctor is "Other person".
+  new_patients_by_source: {
+    category: "patients",
+    description:
+      "New patients (first visit from 'from' to 'to') by their first 'referred from' source: Source, Patients, and Production (their completed production since their first visit). Sources are named only when they're a source (e.g. WORD OF MOUTH, Facebook) or a referring doctor; a patient who referred is 'Patient referral', another person 'Other person', no referral 'Unknown'. Totals only.",
+    params: { from: { type: "date", required: true }, to: { type: "date", required: true } },
+    columns: ["Source", "Patients", "Production"],
+    sql: (p) => `SELECT s.Source, COUNT(*) AS Patients, ROUND(SUM(s.Prod), 2) AS Production
+FROM (SELECT p.PatNum,
+    CASE WHEN r.ReferralNum IS NULL THEN 'Unknown'
+      WHEN r.PatNum > 0 THEN 'Patient referral'
+      WHEN r.IsDoctor = 1 THEN TRIM(CONCAT(r.FName, ' ', r.LName))
+      WHEN TRIM(r.FName) = '' AND TRIM(r.LName) <> '' THEN TRIM(r.LName)
+      ELSE 'Other person' END AS Source,
+    (SELECT IFNULL(SUM(${PROD}), 0) FROM procedurelog pl WHERE pl.PatNum = p.PatNum AND pl.ProcStatus = 2 AND pl.ProcDate >= p.DateFirstVisit) AS Prod
+  FROM patient p
+  LEFT JOIN refattach ra ON ra.RefAttachNum = (SELECT ra2.RefAttachNum FROM refattach ra2
+    WHERE ra2.PatNum = p.PatNum AND ra2.RefType = 1 ORDER BY ra2.ItemOrder, ra2.RefAttachNum LIMIT 1)
+  LEFT JOIN referral r ON r.ReferralNum = ra.ReferralNum
+  WHERE p.DateFirstVisit BETWEEN ${p.from} AND ${p.to} AND p.PatStatus <> 4) s
+GROUP BY s.Source
+ORDER BY Patients DESC, s.Source`,
+    post: (rows) => rows.map((r) => ({ Source: r.Source, Patients: Number(r.Patients || 0), Production: round2(Number(r.Production || 0)) })),
+  },
+
+  // Issue #82: production per patient visit and per doctor visit.
+  visit_counts: {
+    category: "production",
+    description:
+      "Completed visits per day from 'from' to 'to': the office (ProvNum 0, Provider 'Office': completed appointments and distinct patients), and per provider (appointments with a procedure that provider completed). Visits, Patients, IsHygienist. Optional providers (ProvNums) limits the provider rows. Divide production_by_day / production_by_provider by these for production per visit.",
+    params: { from: { type: "date", required: true }, to: { type: "date", required: true }, providers: { type: "ids" } },
+    columns: ["Date", "ProvNum", "Provider", "IsHygienist", "Visits", "Patients"],
+    sql: (p) => `SELECT DATE(a.AptDateTime) AS Date, 0 AS ProvNum, 'Office' AS Provider, 0 AS IsHygienist, 0 AS Ord,
+  COUNT(*) AS Visits, COUNT(DISTINCT a.PatNum) AS Patients
+FROM appointment a
+WHERE a.AptStatus = 2 AND a.AptDateTime >= ${p.from} AND a.AptDateTime < DATE_ADD(${p.to}, INTERVAL 1 DAY)
+GROUP BY DATE(a.AptDateTime)
+UNION ALL
+SELECT DATE(a.AptDateTime), pl.ProvNum, pr.Abbr, pr.IsSecondary, 1,
+  COUNT(DISTINCT a.AptNum), COUNT(DISTINCT a.PatNum)
+FROM appointment a
+JOIN procedurelog pl ON pl.AptNum = a.AptNum AND pl.ProcStatus = 2
+LEFT JOIN provider pr ON pr.ProvNum = pl.ProvNum
+WHERE a.AptStatus = 2 AND a.AptDateTime >= ${p.from} AND a.AptDateTime < DATE_ADD(${p.to}, INTERVAL 1 DAY)${and(p.providers && `pl.ProvNum IN (${p.providers})`)}
+GROUP BY DATE(a.AptDateTime), pl.ProvNum, pr.Abbr, pr.IsSecondary
+ORDER BY Date, Ord, ProvNum`,
+    post: (rows) =>
+      rows.map((r) => ({ Date: dateOnly(r.Date), ProvNum: Number(r.ProvNum), Provider: r.Provider, IsHygienist: truthy(r.IsHygienist), Visits: Number(r.Visits || 0), Patients: Number(r.Patients || 0) })),
   },
 
   unsigned_notes: {

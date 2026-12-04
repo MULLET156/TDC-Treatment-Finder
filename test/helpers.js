@@ -70,6 +70,8 @@ function fakeRows(name, params) {
       }
       return [...by.values()].filter((x) => params.min_total === undefined || x.Total >= params.min_total);
     }
+    case 'finder_counts':
+      return fakeRows.finderCounts ? [{ NoFuture: 3, RecallOverdue: 2, BenefitsLeft: 4, AsOf: TODAY }] : null;
     case 'unscheduled_totals': {
       if (!fakeRows.newReports) return null;
       const rows = fakeRows('unscheduled_treatment', params);
@@ -81,8 +83,9 @@ function fakeRows(name, params) {
 }
 
 /** A pretend gateway. opendental: what /health reports ("demo" | "real" | "not-set"). */
-function startFakeGateway({ opendental = 'demo', finderPatients = null, commlogs = true, newReports = true, limitHit = [], slowMs = 0 } = {}) {
+function startFakeGateway({ opendental = 'demo', finderPatients = null, commlogs = true, newReports = true, limitHit = [], slowMs = 0, finderCounts = false } = {}) {
   fakeRows.newReports = newReports;
+  fakeRows.finderCounts = finderCounts;
   const calls = [];
   const notes = [];
   const server = http.createServer((req, res) => {
