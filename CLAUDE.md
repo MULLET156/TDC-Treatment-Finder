@@ -13,7 +13,7 @@ Module id `finder`, port 3102, **reads Open Dental, and adds call notes as comml
 - **Settings from the Dashboard** (CONTRACT §8, §10): `lib/settings.js` (module.env), `scripts/runner.js` (update.json / version.json). Never log either value.
 - **Keep Open Dental data off disk.** 60-second in-memory cache; phones never cached. `data/searches.json` holds only names, who saved them and filter queries (`lib/searches.js`); `data/lists.json` only list names, who made them, the filter query, PatNums, call statuses and when/by whom a call note was added (CommlogNum, never the text) (`lib/lists.js`). Lists are rebuilt from the search on the server, never from PatNums the browser sends.
 - **Logs:** path only, no query strings, no names, no PatNums (the phone lookup logs only the user).
-- **Caps:** reports run at limit 5000; at most 1,000 patients are checked in detail and 500 shown, exported or saved (`lib/finder.js`).
+- **Caps:** reports run at limit 5000; at most 1,000 patients are checked in detail and 500 shown, exported or saved (`lib/finder.js`). At most **2 reports at once**, background work (quick-pick counts, kept 10 min, a failed one skipped for an hour) only 1 and after searches (`lib/data.js`, opendental-claude #87). Each report run logs name, ms and row count only.
 - **Look:** DESIGN.md and `/shared/tdc.css` classes only; `public/finder.css` is layout only (tokens, no colours of its own); no inline scripts (`public/finder.js`). Check 1400, 768 and 390 px and dark mode.
 - Unscheduled treatment is never a red tile (plan item 5). Nothing practice-specific in code (plan item 6).
 - Hygiene codes are left out by the gateway. Don't hard-code them here.

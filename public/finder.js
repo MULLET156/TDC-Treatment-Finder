@@ -117,18 +117,23 @@
   });
 
   // ---- Quick-pick counts: loaded after the page so it shows at once (#9).
+  // The counts are worked out in the background; any not ready yet are asked for again once.
   var stats = document.querySelector('[data-counts]');
-  if (stats && window.fetch) {
+  function loadCounts(again) {
     fetch(stats.getAttribute('data-counts'), { headers: { Accept: 'application/json' }, credentials: 'same-origin' })
       .then(function (r) { return r.ok ? r.json() : Promise.reject(r.status); })
       .then(function (d) {
+        var missing = false;
         stats.querySelectorAll('[data-count]').forEach(function (a) {
           var v = d[a.getAttribute('data-count')];
+          if (v === null || v === undefined) missing = true;
           a.querySelector('.tdc-stat-count').textContent = v === null || v === undefined ? '–' : (typeof v === 'number' ? v.toLocaleString('en-US') : v);
         });
+        if (missing && again) setTimeout(function () { loadCounts(false); }, 20000);
       })
       .catch(function () { stats.querySelectorAll('.tdc-stat-count').forEach(function (c) { if (c.textContent === '…') c.textContent = '–'; }); });
   }
+  if (stats && window.fetch) loadCounts(true);
 
   // ---- Call notes: quick phrases, recent notes when the box opens, inline Confirm.
   document.addEventListener('click', function (e) {
