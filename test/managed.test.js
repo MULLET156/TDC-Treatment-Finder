@@ -127,3 +127,41 @@ test('data.recheck forgets cached answers and checks the gateway again', async (
     assert.equal(gw.calls.filter((c) => c === 'recall_overdue').length, before + 1, 'asked again after the recheck');
   } finally { await close(gw); }
 });
+
+// ---- #21: the suite starts every part at once; the gateway may come up a few seconds later.
+
+test('#21: a gateway that comes up late is picked up within seconds, with no failure logged', async () => {
+  const gw = await startFakeGateway();
+  const port = gw.address().port;
+  await new Promise((r) => gw.close(r)); // not listening yet, like a gateway still starting
+  const lines = [];
+  const data = createData({ gatewayUrl: `http://127.0.0.1:${port}`, gatewayKey: KEY, demoOnly: true, log: (x) => lines.push(x), fastMs: 50, fastWindowMs: 5000 });
+  let ok = 0; let failed = 0;
+  const stop = data.startChecks({ onOk: () => ok++, onFailLasting: () => failed++ });
+  try {
+    await new Promise((r) => setTimeout(r, 300));
+    assert.equal(ok, 0);
+    await new Promise((r) => gw.listen(port, '127.0.0.1', r)); // the gateway is up now
+    for (let i = 0; i < 40 && !ok; i++) await new Promise((r) => setTimeout(r, 50));
+    assert.equal(ok, 1, 'checked again within a fraction of the window');
+    assert.equal((await data.ready()).ok, true);
+    assert.equal(failed, 0);
+    assert.equal(lines.some((l) => l.event === 'opendental_check_failed'), false, 'a short failure at startup is not logged');
+  } finally { stop(); await close(gw); }
+});
+
+test('#21: a gateway that stays down is logged once, after the quick-retry window', async () => {
+  const gw = await startFakeGateway();
+  const port = gw.address().port;
+  await new Promise((r) => gw.close(r));
+  const lines = [];
+  const data = createData({ gatewayUrl: `http://127.0.0.1:${port}`, gatewayKey: KEY, demoOnly: true, log: (x) => lines.push(x), fastMs: 30, fastWindowMs: 200 });
+  let failed = 0;
+  const stop = data.startChecks({ onFailLasting: () => failed++ });
+  try {
+    await new Promise((r) => setTimeout(r, 600));
+    assert.equal(failed, 1);
+    assert.equal(lines.filter((l) => l.event === 'opendental_check_failed').length, 1);
+    assert.equal((await data.ready()).ok, false);
+  } finally { stop(); }
+});

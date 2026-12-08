@@ -83,13 +83,12 @@ if (parent) {
 
 // CONTRACT §1: ask the gateway at startup and every 5 minutes whether it's connected to the
 // demo or a real Open Dental. Real while TDC_DEMO_ONLY=on (or none, or unreachable): patient pages stop and show
-// "Paused"; /health keeps answering so the host doesn't restart-loop.
-data.checkNow().then((g) => {
-  if (data.isOff()) return;
-  if (g.ok) log({ time: new Date().toISOString(), event: 'opendental_ok', opendental: g.gateway.opendental, gateway_version: g.gateway.version });
-  else console.error(`Gateway check failed: ${g.reason} Patient pages are paused until it passes (checked again every 5 minutes).`);
+// "Paused"; /health keeps answering so the host doesn't restart-loop. #21: the suite starts every
+// part at once, so a failed check is retried every 5 seconds for 2 minutes before it's logged.
+data.startChecks({
+  onOk: (g) => { if (!data.isOff()) log({ time: new Date().toISOString(), event: 'opendental_ok', opendental: g.gateway.opendental, gateway_version: g.gateway.version }); },
+  onFailLasting: (g) => console.error(`Gateway check failed for 2 minutes: ${g.reason} Patient pages are paused until it passes (checked again every 5 minutes).`),
 });
-setInterval(() => data.checkNow(), 5 * 60 * 1000).unref();
 
 app.listen(port, host, () => {
   console.log(`Treatment Finder ${VERSION} (${mode}) listening on http://${host}:${port}/`);
